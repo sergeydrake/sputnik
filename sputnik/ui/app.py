@@ -5,7 +5,6 @@
 """
 
 import argparse
-import fcntl
 import json
 import os
 import sys
@@ -13,8 +12,10 @@ import threading
 import time
 from pathlib import Path
 
+from .. import config
+
 WEB = Path(__file__).resolve().parent / "web"
-DATA = Path(__file__).resolve().parent.parent.parent / "data"
+DATA = config.DATA_DIR
 
 
 class _Tee:
@@ -43,18 +44,32 @@ class _Tee:
 
 def _single_instance():
     """Второй экземпляр подрался бы с первым за микрофон и видеопамять."""
-    DATA.mkdir(exist_ok=True)
-    lock = open(DATA / "sputnik-app.lock", "w")
+    DATA.mkdir(parents=True, exist_ok=True)
+    lock = open(DATA / "sputnik-app.lock", "a")
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except BlockingIOError:
+        if sys.platform == "win32":
+            import msvcrt
+
+            lock.seek(0)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        lock.close()
         return None
     return lock
 
 
 def install_shortcut():
-    """Ярлык «Спутник» в меню приложений GNOME (~/.local/share/applications)."""
+    """Ярлык «Спутник» в меню приложений GNOME (~/.local/share/applications). На Windows и macOS ярлык
+    создаёт установщик."""
     import shutil
+
+    if sys.platform != "linux":
+        print("ярлык на этой системе создаёт установщик")
+        return
 
     uv = shutil.which("uv") or str(Path.home() / ".local" / "bin" / "uv")
     project = Path(__file__).resolve().parent.parent.parent
@@ -77,8 +92,6 @@ StartupNotify=true
 def _options() -> dict:
     """Варианты для раздела настроек: стили, модели Ollama, голоса."""
     import httpx
-
-    from .. import config
 
     models = []
     try:
@@ -145,7 +158,7 @@ def main():
     sys.stderr = _Tee(sys.__stderr__ if sys.__stderr__ and sys.__stderr__.isatty() else None, log_file)
     print(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} запуск окна ===", flush=True)
 
-    from .. import config, settings
+    from .. import settings
     from ..main import LOG_HOOKS, Assistant, log
 
     # Сохранённые настройки окна; аргументы командной строки действуют поверх них на один запуск.

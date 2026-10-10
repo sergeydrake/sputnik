@@ -20,6 +20,36 @@ META_FILE = PRINT_FILE.with_suffix(".json")  # пороги и дата запи
 MIN_SPEECH_S = 1.2  # на коротких фразах («да», «стоп», одно слово) отпечаток ненадёжен
 
 
+def _mel(f):
+    return 1127.0 * np.log(1.0 + np.asarray(f, dtype=np.float64) / 700.0)
+
+
+def fbank(wav: np.ndarray, rate: int = 16000, bins: int = 80) -> np.ndarray:
+    """Лог-мел признаки как у Kaldi (torchaudio.compliance.kaldi.fbank с настройками по умолчанию, dither=0):
+    кадры 25 мс через 10 мс, без DC, предыскажение 0,97, окно Поуи, БПФ 512, мел-фильтры от 20 Гц."""
+    size, shift, n_fft = int(rate * 0.025), int(rate * 0.010), 512
+    if len(wav) < size:
+        return np.zeros((0, bins), dtype=np.float32)
+    count = 1 + (len(wav) - size) // shift
+    idx = np.arange(size)[None, :] + shift * np.arange(count)[:, None]
+    frames = wav[idx].astype(np.float32)
+    frames = frames - frames.mean(axis=1, keepdims=True)
+    frames = frames - 0.97 * np.concatenate([frames[:, :1], frames[:, :-1]], axis=1)
+    n = np.arange(size)
+    window = (0.5 - 0.5 * np.cos(2 * np.pi * n / (size - 1))) ** 0.85
+    power = np.abs(np.fft.rfft(frames * window.astype(np.float32), n=n_fft)) ** 2
+    # треугольные фильтры в мел-шкале
+    lo, hi = _mel(20.0), _mel(rate / 2)
+    delta = (hi - lo) / (bins + 1)
+    left = lo + np.arange(bins)[:, None] * delta
+    center, right = left + delta, left + 2 * delta
+    mel = _mel(rate / n_fft * np.arange(n_fft // 2))[None, :]
+    banks = np.maximum(0.0, np.minimum((mel - left) / (center - left), (right - mel) / (right - center)))
+    banks = np.pad(banks, ((0, 0), (0, 1)))  # последний отсчёт спектра (Найквист) не участвует
+    energies = power @ banks.T.astype(np.float32)
+    return np.log(np.maximum(energies, np.finfo(np.float32).eps)).astype(np.float32)
+
+
 class VoiceID:
     def __init__(self):
         import onnxruntime
@@ -59,14 +89,10 @@ class VoiceID:
 
     def embed(self, audio: np.ndarray, rate: int = 16000) -> np.ndarray:
         """Отпечаток голоса: единичный вектор (как в CosyVoice: kaldi fbank 80, минус среднее)."""
-        import torch
-        import torchaudio.compliance.kaldi as kaldi
-
-        wav = torch.from_numpy(np.ascontiguousarray(audio, dtype=np.float32)).unsqueeze(0)
-        feat = kaldi.fbank(wav, num_mel_bins=80, dither=0, sample_frequency=rate)
-        feat = feat - feat.mean(dim=0, keepdim=True)
+        feat = fbank(np.asarray(audio, dtype=np.float32), rate)
+        feat = feat - feat.mean(axis=0, keepdims=True)
         with self._lock:
-            vec = self._session.run(None, {self._input: feat.unsqueeze(0).numpy()})[0].flatten()
+            vec = self._session.run(None, {self._input: feat[None]})[0].flatten()
         return vec / (np.linalg.norm(vec) + 1e-9)
 
     def similarity(self, audio: np.ndarray, rate: int = 16000) -> float | None:

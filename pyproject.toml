@@ -7,15 +7,26 @@ dependencies = [
     "numpy>=1.26",
     "httpx>=0.27",
     "onnx-asr[cpu,hub]>=0.6",
-    "silero-vad>=5.1",
-    "torch>=2.7",
-    "torchaudio>=2.7",
-    "omegaconf>=2.3",
+    "onnxruntime>=1.20",
     "piper-tts>=1.3",
     "huggingface-hub>=0.34",
     "num2words>=0.5.14",
     "soundfile>=0.14.0",
+    "soxr>=0.5",
     "av>=19.0.1",
+    "pyside6>=6.12.0",
+    "sounddevice>=0.5.6",
+    "pycaw>=20240316; sys_platform == 'win32'",
+]
+
+[dependency-groups]
+# Клон голоса (CosyVoice 3): torch и зависимости CosyVoice. Нужна видеокарта NVIDIA или Apple Silicon;
+# без этого набора Спутник говорит голосом Piper. torch новее 2.2 не выпускается для Mac на Intel —
+# там установщик ставит Спутника без этой группы (uv sync --no-group clone).
+clone = [
+    "torch>=2.11,<2.12",  # torchaudio собран под ту же версию torch
+    "torchaudio>=2.11,<2.12",
+    "omegaconf>=2.3",
     "hyperpyyaml>=1.2.3",
     "openai-whisper>=20250625",
     "inflect>=7.5.0",
@@ -24,7 +35,6 @@ dependencies = [
     "x-transformers>=2.31.7",
     "librosa>=1.0.0",
     "transformers>=5.19.0",
-    "pyside6>=6.12.0",
 ]
 
 [project.scripts]
@@ -32,10 +42,10 @@ sputnik = "sputnik.main:main"
 sputnik-app = "sputnik.ui.app:main"
 sputnik-voice = "sputnik.voiceprep:main"
 
-# RTX 5070 (Blackwell) требует сборок PyTorch с CUDA 12.8+
+# NVIDIA (в том числе RTX 50xx, Blackwell) требует сборок PyTorch с CUDA 12.8+; на Mac — обычный PyPI (Metal)
 [tool.uv.sources]
-torch = { index = "pytorch-cu128" }
-torchaudio = { index = "pytorch-cu128" }
+torch = [{ index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }]
+torchaudio = [{ index = "pytorch-cu128", marker = "sys_platform != 'darwin'" }]
 
 [[tool.uv.index]]
 name = "pytorch-cu128"
@@ -47,6 +57,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.uv]
+default-groups = ["clone"]  # uv run / uv sync ставят клон голоса, если не сказано иначе
 # openai-whisper (нужен CosyVoice для токенизатора) собирается из исходников и требует pkg_resources,
 # который убрали из setuptools 81.
 build-constraint-dependencies = ["setuptools<81"]

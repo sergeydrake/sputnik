@@ -1,11 +1,31 @@
 """Настройки Спутника. Любое значение можно переопределить переменной окружения SPUTNIK_<ИМЯ>."""
 
 import os
+import sys
 from pathlib import Path
 
 
 def _env(name: str, default: str) -> str:
     return os.environ.get(f"SPUTNIK_{name}", default)
+
+
+ROOT = Path(__file__).resolve().parent.parent  # каталог проекта: код, модели, образцы голоса
+
+
+def _data_dir() -> Path:
+    """Личные данные (память, настройки, отпечаток голоса, журнал) — в стандартной папке системы.
+    На Linux при запуске из каталога проекта, где уже есть data/, остаются там."""
+    if sys.platform == "win32":
+        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Sputnik"
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "Sputnik"
+    if (ROOT / "data").is_dir():
+        return ROOT / "data"
+    return Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share") / "sputnik"
+
+
+DATA_DIR = Path(_env("DATA_DIR", str(_data_dir())))
+MODELS_DIR = Path(_env("MODELS_DIR", str(ROOT / "models")))
 
 
 # --- LLM (Ollama) ---
@@ -17,24 +37,17 @@ LLM_CTX = int(_env("LLM_CTX", "4096"))
 HISTORY_TURNS = int(_env("HISTORY_TURNS", "8"))  # пар реплик дословно; более ранние сжимаются в сводку
 MAX_TOOL_ROUNDS = 4  # сколько раз подряд модель может вызвать инструменты, прежде чем ответить
 MEMORY_EPISODES = int(_env("MEMORY_EPISODES", "5"))  # сколько прошлых разговоров (сводок) держать в промпте
-MEMORY_DB = _env("MEMORY_DB", str(Path(__file__).resolve().parent.parent / "data" / "memory.db"))
-
-
-def _documents_dir() -> Path:
-    """Папка «Документы» пользователя (у XDG она может называться по-разному)."""
-    import subprocess
-
-    try:
-        out = subprocess.run(["xdg-user-dir", "DOCUMENTS"], capture_output=True, text=True, timeout=2).stdout.strip()
-        if out and out != str(Path.home()):
-            return Path(out)
-    except (OSError, subprocess.SubprocessError):
-        pass
-    return Path.home() / "Документы"
+MEMORY_DB = _env("MEMORY_DB", str(DATA_DIR / "memory.db"))
 
 
 # Заметки дублируются обычным файлом, чтобы их можно было открыть и прочитать.
-NOTES_FILE = _env("NOTES_FILE", str(_documents_dir() / "Заметки Спутника.md"))
+def _notes_file() -> str:
+    from .system import documents_dir
+
+    return str(documents_dir() / "Заметки Спутника.md")
+
+
+NOTES_FILE = os.environ.get("SPUTNIK_NOTES_FILE") or _notes_file()
 
 # --- STT (GigaAM v3 через onnx-asr) ---
 STT_MODEL = _env("STT_MODEL", "gigaam-v3-e2e-rnnt")
@@ -47,11 +60,12 @@ ELEVEN_MODEL = _env("ELEVEN_MODEL", "eleven_turbo_v2_5")  # eleven_flash_v2_5 | 
 # Клон голоса (CosyVoice 3, GPU): образец в voices/<CLONE_VOICE>.wav + .txt.
 # Модель — каталог с весами Fun-CosyVoice3-0.5B (в llm.pt лежит RL-версия), см. README.
 CLONE_VOICE = _env("CLONE_VOICE", "jarvis")
-CLONE_MODEL = _env("CLONE_MODEL", str(Path(__file__).resolve().parent.parent / "models" / "cosyvoice3"))
+CLONE_MODEL = _env("CLONE_MODEL", str(MODELS_DIR / "cosyvoice3"))
 # Piper: голоса с huggingface.co/rhasspy/piper-voices, мужские: dmitri, denis, ruslan
 PIPER_VOICE = _env("PIPER_VOICE", "dmitri")
 PIPER_LENGTH_SCALE = float(_env("PIPER_LENGTH_SCALE", "1.0"))  # >1 — медленнее, <1 — быстрее
 
+# Сигнал таймера: звук системы, если есть; иначе Спутник синтезирует свой (sputnik/audio.py)
 ALARM_SOUND = _env("ALARM_SOUND", "/usr/share/sounds/freedesktop/stereo/alarm-clock-elapsed.oga")
 
 # --- Микрофон и детектор речи ---

@@ -1,14 +1,43 @@
 """Распознавание речи (GigaAM v3) и нарезка микрофонного потока на фразы (Silero VAD)."""
 
 import time
+from pathlib import Path
 
 import numpy as np
 import onnx_asr
-import torch
-from silero_vad import load_silero_vad
 
 from . import config
 from .audio import Microphone
+
+VAD_MODEL = Path(__file__).resolve().parent / "assets" / "silero_vad.onnx"  # Silero VAD v5, MIT
+
+
+class SileroVAD:
+    """Silero VAD через onnxruntime, без torch: вероятность речи в куске из 512 сэмплов 16 кГц.
+    Модель помнит состояние между кусками и смотрит на 64 сэмпла предыдущего куска."""
+
+    CONTEXT = 64
+
+    def __init__(self):
+        import onnxruntime
+
+        opts = onnxruntime.SessionOptions()
+        opts.inter_op_num_threads = opts.intra_op_num_threads = 1
+        opts.log_severity_level = 3
+        self._session = onnxruntime.InferenceSession(str(VAD_MODEL), sess_options=opts,
+                                                     providers=["CPUExecutionProvider"])
+        self.reset_states()
+
+    def reset_states(self):
+        self._state = np.zeros((2, 1, 128), dtype=np.float32)
+        self._context = np.zeros((1, self.CONTEXT), dtype=np.float32)
+
+    def __call__(self, chunk: np.ndarray, rate: int = 16000) -> float:
+        x = np.concatenate([self._context, chunk.reshape(1, -1).astype(np.float32)], axis=1)
+        out, self._state = self._session.run(None, {"input": x, "state": self._state,
+                                                    "sr": np.array(rate, dtype=np.int64)})
+        self._context = x[:, -self.CONTEXT:]
+        return float(out[0, 0])
 
 
 class Recognizer:
@@ -29,7 +58,7 @@ class PhraseListener:
 
     def __init__(self, mic: Microphone):
         self.mic = mic
-        self._vad = load_silero_vad()
+        self._vad = SileroVAD()
         self._chunk_ms = mic.chunk * 1000 / mic.rate
 
     def _confirm(self, first: np.ndarray) -> tuple[bool, np.ndarray]:
@@ -43,7 +72,7 @@ class PhraseListener:
         return False, np.concatenate(chunks)
 
     def _prob(self, chunk: np.ndarray) -> float:
-        return self._vad(torch.from_numpy(chunk), self.mic.rate).item()
+        return self._vad(chunk, self.mic.rate)
 
     def listen(self, timeout: float | None = None, on_speech=None, is_complete=None,
                strict=None, accept=None) -> np.ndarray | None:

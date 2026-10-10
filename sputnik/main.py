@@ -4,7 +4,6 @@ import argparse
 import os
 import queue
 import re
-import subprocess
 import sys
 import threading
 import time
@@ -219,8 +218,9 @@ class Assistant:
         with self._speak_lock:
             self._interrupted.clear()
             if self.voice:
-                target = ["--target", "sputnik_ec_sink"] if self.echo.active else []
-                subprocess.run(["pw-play", *target, config.ALARM_SOUND], stderr=subprocess.DEVNULL, timeout=10)
+                from .audio import alarm_sound
+
+                self.speaker.play(*alarm_sound())
             self.say(phrase)
             self.ui.emit("state", state="dialog")
         self.brain.add_assistant(phrase)  # чтобы «отложи на десять минут» было понятно, о чём речь

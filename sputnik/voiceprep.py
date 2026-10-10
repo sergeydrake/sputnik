@@ -13,7 +13,9 @@ import numpy as np
 import soundfile as sf
 import soxr
 
-VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
+from . import config
+
+VOICES_DIR = config.ROOT / "voices"
 RATE = 24000
 
 

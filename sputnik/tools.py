@@ -5,18 +5,14 @@
 она сама перескажет его пользователю словами.
 """
 
-import configparser
-import gettext
 import json
 import re
-import subprocess
 import time
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Callable
 
-from . import web
+from . import system, web
 from .memory import Memory
 
 _TOOLS: dict[str, tuple[Callable, dict]] = {}
@@ -201,16 +197,11 @@ def forget_fact(self: Tools, id: int) -> str:
     return "Забыто." if self.memory.delete_fact(int(id)) else f"Факта №{id} нет."
 
 
-# --- громкость ---
-
-def _wpctl(*args: str) -> str:
-    return subprocess.run(["wpctl", *args], capture_output=True, text=True, timeout=5, check=True).stdout
-
+# --- громкость, плеер, приложения: реализация своя у каждой системы (sputnik/system) ---
 
 def _volume_state() -> str:
-    out = _wpctl("get-volume", "@DEFAULT_AUDIO_SINK@")  # «Volume: 0.66 [MUTED]»
-    level = round(float(re.search(r"[\d.]+", out).group()) * 100)
-    return f"Громкость {level}%" + (", звук выключен" if "MUTED" in out else "")
+    level, muted = system.volume_get()
+    return f"Громкость {level}%" + (", звук выключен" if muted else "")
 
 
 @tool("Громкость звука на компьютере: узнать, установить, прибавить, убавить, выключить или включить звук.",
@@ -218,107 +209,23 @@ def _volume_state() -> str:
       level={"type": "integer", "description": "Для set — уровень 0–100, для up/down — шаг в процентах "
                                                 "(по умолчанию 10)", "optional": True})
 def volume(self: Tools, action: str, level: int | None = None) -> str:
-    sink = "@DEFAULT_AUDIO_SINK@"
     if action == "set":
         if level is None:
             return "Ошибка: для set нужен level."
-        _wpctl("set-volume", sink, f"{max(0, min(int(level), 100))}%")
+        system.volume_set(max(0, min(int(level), 100)))
     elif action in ("up", "down"):
         step = int(level or 10)
-        _wpctl("set-volume", "-l", "1.0", sink, f"{step}%{'+' if action == 'up' else '-'}")
+        system.volume_step(step if action == "up" else -step)
     elif action in ("mute", "unmute"):
-        _wpctl("set-mute", sink, "1" if action == "mute" else "0")
+        system.volume_mute(action == "mute")
     return _volume_state()
-
-
-# --- музыка и видео (любой плеер с MPRIS: браузер, Rhythmbox, VLC, Spotify…) ---
-
-def _gdbus(*args: str) -> str:
-    return subprocess.run(["gdbus", "call", "--session", *args], capture_output=True, text=True,
-                          timeout=5, check=True).stdout
-
-
-def _players() -> list[str]:
-    out = _gdbus("--dest", "org.freedesktop.DBus", "--object-path", "/org/freedesktop/DBus",
-                 "--method", "org.freedesktop.DBus.ListNames")
-    return re.findall(r"'(org\.mpris\.MediaPlayer2\.[^']+)'", out)
-
-
-def _player_prop(player: str, prop: str) -> str:
-    return _gdbus("--dest", player, "--object-path", "/org/mpris/MediaPlayer2", "--method",
-                  "org.freedesktop.DBus.Properties.Get", "org.mpris.MediaPlayer2.Player", prop)
-
-
-def _active_player() -> str | None:
-    """Сначала тот, что играет, потом тот, что на паузе, — так «пауза» и «дальше» попадают куда нужно."""
-    players = _players()
-    for wanted in ("Playing", "Paused"):
-        for p in players:
-            try:
-                if wanted in _player_prop(p, "PlaybackStatus"):
-                    return p
-            except subprocess.CalledProcessError:
-                continue
-    return players[0] if players else None
-
-
-def _now_playing(player: str) -> str:
-    meta = _player_prop(player, "Metadata")
-    title = re.search(r"'xesam:title': <'([^']*)'>", meta)
-    artist = re.search(r"'xesam:artist': <\['([^']*)'", meta)
-    return " — ".join(x.group(1) for x in (artist, title) if x and x.group(1)) or "без названия"
 
 
 @tool("Управление музыкой и видео, которые уже открыты в плеере или браузере: пауза, продолжить, "
       "следующий или предыдущий трек, что сейчас играет. Открыть музыкальный сервис этим не получится.",
       action={"type": "string", "enum": ["play", "pause", "toggle", "next", "previous", "status"]})
 def media(self: Tools, action: str) -> str:
-    player = _active_player()
-    if not player:
-        return "Ни один плеер сейчас не открыт: включить нечего."
-    if action != "status":
-        method = {"play": "Play", "pause": "Pause", "toggle": "PlayPause",
-                  "next": "Next", "previous": "Previous"}[action]
-        _gdbus("--dest", player, "--object-path", "/org/mpris/MediaPlayer2",
-               "--method", f"org.mpris.MediaPlayer2.Player.{method}")
-        time.sleep(0.5)  # плеер обновляет статус и трек не мгновенно
-    status = re.search(r"'(\w+)'", _player_prop(player, "PlaybackStatus")).group(1)
-    state = {"Playing": "играет", "Paused": "на паузе", "Stopped": "остановлено"}.get(status, status)
-    return f"{player.split('.')[3]}: {state}, {_now_playing(player)}"
-
-
-# --- приложения ---
-
-_APP_DIRS = [Path("/usr/share/applications"), Path("/var/lib/snapd/desktop/applications"),
-             Path("/var/lib/flatpak/exports/share/applications"),
-             Path.home() / ".local/share/applications",
-             Path.home() / ".local/share/flatpak/exports/share/applications"]
-
-
-def _apps() -> dict[str, list[str]]:
-    """Установленные приложения: id .desktop-файла → названия (английское, русское, общее)."""
-    apps = {}
-    for folder in _APP_DIRS:
-        for f in folder.glob("*.desktop") if folder.exists() else []:
-            cp = configparser.ConfigParser(interpolation=None, strict=False)
-            try:
-                cp.read(f, encoding="utf-8")
-                entry = cp["Desktop Entry"]
-            except (configparser.Error, KeyError, UnicodeDecodeError):
-                continue
-            if (entry.get("Type") != "Application" or entry.get("NoDisplay", "").lower() == "true"
-                    or entry.get("Exec", "").startswith("/usr/bin/false")):
-                continue
-            names = [entry.get(k) for k in ("Name", "Name[ru]", "GenericName[ru]", "GenericName")]
-            names += (entry.get("Keywords[ru]", "") + ";" + entry.get("Keywords", "")).split(";")
-            # Приложения GNOME хранят русские названия не в .desktop, а в переводах gettext.
-            domain = entry.get("X-GNOME-Gettext-Domain") or entry.get("X-Ubuntu-Gettext-Domain")
-            if domain:
-                tr = gettext.translation(domain, languages=["ru"], fallback=True)
-                names += [tr.gettext(n) for n in names[:4] if n]
-            names.append(re.sub(r"[._-]+", " ", f.stem))  # id: «org.gnome.Calculator», «yandex-browser»
-            apps[f.stem] = list(dict.fromkeys(n.strip().lower() for n in names if n and n.strip()))
-    return apps
+    return system.media(action) or "Ни один плеер сейчас не открыт: включить нечего."
 
 
 _TRANSLIT = str.maketrans({"а": "a", "б": "b", "в": "v", "г": "g", "д": "d", "е": "e", "ё": "e", "ж": "zh",
@@ -342,7 +249,7 @@ def _match(wanted: str, name: str) -> float:
 def open_app(self: Tools, name: str) -> str:
     wanted = name.strip().lower()
     variants = {wanted, wanted.translate(_TRANSLIT)}  # «телеграм» → «telegram»
-    apps = _apps()
+    apps = system.apps()
     scored = []
     for app_id, names in apps.items():
         best = max(_match(w, n) for w in variants for n in names)
@@ -352,8 +259,7 @@ def open_app(self: Tools, name: str) -> str:
         guesses = ", ".join(apps[a][0] for _, _, a in scored[:3])
         return f"Приложение «{name}» не найдено. Похожие: {guesses}."
     app_id = scored[0][2]
-    subprocess.Popen(["gtk-launch", app_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                     start_new_session=True)
+    system.launch(app_id)
     return f"Запускаю {apps[app_id][0]}."
 
 

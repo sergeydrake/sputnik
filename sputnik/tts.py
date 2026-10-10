@@ -10,7 +10,7 @@ from num2words import num2words
 
 from . import config
 
-VOICES_DIR = Path(__file__).resolve().parent.parent / "voices"
+VOICES_DIR = config.ROOT / "voices"
 
 # Синтезаторы читают только кириллицу, цифры и базовую пунктуацию — остальное убираем.
 # CosyVoice и ElevenLabs вдобавок сами произносят английские слова — для них латиницу оставляем.
@@ -93,7 +93,7 @@ class _CosyClone:
         if not wav.exists():
             raise FileNotFoundError(f"нет образца голоса {wav} — подготовьте его командой sputnik-voice")
 
-        sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "third_party" / "cosyvoice"))
+        sys.path.insert(0, str(config.ROOT / "third_party" / "cosyvoice"))
         warnings.filterwarnings("ignore", category=FutureWarning)  # torch.cuda.amp.autocast в коде CosyVoice
         # Токенизатор образца просит CUDA у onnxruntime, а у нас CPU-сборка; он нужен только при запуске.
         warnings.filterwarnings("ignore", message="Specified provider 'CUDAExecutionProvider'")
