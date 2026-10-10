@@ -79,6 +79,14 @@ class NoUI:
         pass
 
 
+def _known(w: str, said) -> bool:
+    """Слово w есть среди сказанного said: то же или почти то же (распознавание эха неточное), либо
+    конец длинного слова — подавление эха съедает начало, и от «аплодисменты» остаётся «менты»."""
+    return w in said or len(w) >= 4 and any(
+        abs(len(w) - len(s)) <= 2 and SequenceMatcher(None, w, s).ratio() >= 0.8 or
+        len(s) > len(w) and SequenceMatcher(None, w, s[-len(w):]).ratio() >= 0.8 for s in said)
+
+
 class Assistant:
     def __init__(self, speak: bool = True, ui=None):
         from .llm import Brain
@@ -174,15 +182,21 @@ class Assistant:
             return True
         said = {w for _, text in self._spoken for w in _norm(text).split()}
 
-        def known(w: str) -> bool:
-            # то же слово или почти то же (распознавание эха неточное), либо конец длинного слова:
-            # подавление эха съедает начало, и от «аплодисменты» остаётся «менты»
-            return w in said or len(w) >= 4 and any(
-                abs(len(w) - len(s)) <= 2 and SequenceMatcher(None, w, s).ratio() >= 0.8 or
-                len(s) > len(w) and SequenceMatcher(None, w, s[-len(w):]).ratio() >= 0.8 for s in said)
-
-        hits = sum(known(w) for w in words)
+        hits = sum(_known(w, said) for w in words)
         return hits == len(words) if len(words) <= 2 else hits > len(words) / 2
+
+    def is_echo_tail(self, heard: str) -> bool:
+        """Услышанное — конец последней фразы Спутника: эхо последних слов доходит до микрофона
+        с опозданием. Сравниваем только с концом фразы — те же слова, сказанные раньше, могут быть
+        ответом человека («…как она ожила, вдруг сама?» — «Она сама ожила»)."""
+        words = [w for w in _norm(heard).split() if len(w) > 1]
+        if not words:
+            return True
+        if not self._spoken:
+            return False
+        said = _norm(self._spoken[-1][1]).split()[-8:]
+        hits = sum(_known(w, said) for w in words)
+        return hits == len(words) if len(words) <= 2 else hits >= len(words) * 0.8
 
     def busy(self) -> bool:
         """Спутник отвечает (думает или говорит) либо объявляет напоминание."""
@@ -654,7 +668,7 @@ class Assistant:
             addressed, request = find_request(text)
             # Хвост собственной речи: эхо последних слов доходит до микрофона позже, чем закончилось
             # воспроизведение (буферы звука, подавление эха). Свои же слова сразу после речи — не реплика.
-            if not barged and not addressed and after_speech < config.ECHO_TAIL_S and self.is_echo(text):
+            if not barged and not addressed and after_speech < config.ECHO_TAIL_S and self.is_echo_tail(text):
                 log("фон", f"{text}  (эхо своих слов через {after_speech:.1f} с — пропускаю)")
                 continue
             if not (addressed or in_dialog):

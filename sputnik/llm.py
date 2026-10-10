@@ -7,6 +7,7 @@ import threading
 import unicodedata
 from collections.abc import Iterator
 from datetime import datetime
+from difflib import SequenceMatcher
 from typing import TYPE_CHECKING
 
 import httpx
@@ -20,6 +21,7 @@ if TYPE_CHECKING:
 
 _WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
 # Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
+REPEAT_ANSWERS = 6  # с предложениями скольких последних ответов сравниваем новое
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 
 
@@ -107,6 +109,10 @@ class Brain:
         self.dialog = self._new_dialog_id()
         self.tools = Tools(memory, llm=self._complete, allowed=GUEST_TOOLS if guest else None)
         self._buf = ""
+        # Предложения последних ответов: маленькая модель, однажды повторившись, начинает копировать
+        # свою же фразу в каждый ответ (видит её в истории). Повтор не произносим и не пишем в историю.
+        self._said: list[list[str]] = []  # по ответу: нормализованные предложения
+        self._repeats: list[str] = []  # выброшенные в текущем ответе — как они есть в тексте модели
         self.on_emotion = None  # окно приложения: показать выражение лица (см. config.EMOTION_PROMPT)
         self._client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(120, connect=5))
         # Закрепление памяти идёт в фоне отдельным клиентом и по одному за раз.
@@ -196,6 +202,7 @@ class Brain:
             dialog, summary, had_messages = self.dialog, self.summary, bool(self.history)
             self.dialog, self.summary, self.history = self._new_dialog_id(), "", []
         self.tools.forget_routes()
+        self._said = []
         if had_messages and not self.guest:
             self._background(self._consolidate, dialog, summary, True)
         if wait:
@@ -226,6 +233,8 @@ class Brain:
 
         self._add("user", text)
         self.tools.route(text)
+        self._said = (self._said + [[]])[-REPEAT_ANSWERS - 1:]
+        self._repeats = []
         self._buf = ""  # обрывок предыдущего ответа, если его перебили
         with self._history_lock:
             history = [{k: v for k, v in m.items() if k != "id"} for m in self.history]
@@ -278,6 +287,10 @@ class Brain:
             answer = answer.strip() + "…"
             raise
         finally:
+            for raw in self._repeats:
+                answer = answer.replace(raw, "", 1)
+            if self._repeats:
+                log("модель", f"повтор из прошлых ответов — пропускаю: {' | '.join(self._repeats)}")
             # Даже если ответ прервали, в историю попадает то, что успели сгенерировать.
             # Модели метка остаётся в истории (иначе она перестанет их ставить), в память — без меток.
             self._add("assistant", answer.strip() or "…", stored=strip_tags(answer).strip() or "…")
@@ -320,6 +333,9 @@ class Brain:
         if flush:
             sentences, self._buf = sentences + [self._buf], ""
         for s in sentences:
+            if self._repeated(s):
+                self._repeats.append(s.strip())
+                continue
             for tag in _TAG.findall(s):
                 if self.on_emotion and config.EMOTIONS_ON:
                     self.on_emotion(emotion_of(tag, s))
@@ -333,6 +349,16 @@ class Brain:
                 s = _drop_sir(s)
             if s:
                 yield s
+
+    def _repeated(self, sentence: str) -> bool:
+        """Предложение (от трёх слов) уже было в одном из последних ответов — дословно или почти."""
+        words = re.findall(r"[а-яёa-z0-9]+", strip_tags(sentence).lower())
+        if len(words) < 3 or not self._said:
+            return False
+        norm = " ".join(words)
+        earlier = [s for answer in self._said[:-1] for s in answer]
+        self._said[-1].append(norm)
+        return any(SequenceMatcher(None, norm, s).ratio() >= 0.8 for s in earlier)
 
     def unload(self, model: str):
         """Выгрузить модель из видеопамяти (при смене модели в настройках)."""
