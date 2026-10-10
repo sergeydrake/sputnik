@@ -184,7 +184,17 @@ body:not(.settings-open) #settings { opacity: 0; transform: translateX(20px); po
   position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px;
   background: rgba(5, 10, 22, 0.55); backdrop-filter: blur(3px);
 }
-#enroll[hidden] { display: none; }
+#enroll[hidden], #setup[hidden] { display: none; }
+#setup {
+  position: fixed; inset: 0; z-index: 5; display: grid; place-items: center; padding: 16px;
+  background: rgba(5, 10, 22, 0.45); backdrop-filter: blur(2px);
+}
+#setup .enroll-phrase { font-size: 24px; }
+.setup-bar { height: 6px; margin: 4px 0 12px; border-radius: 3px; background: var(--navy-line); overflow: hidden; }
+#setup-fill { width: 0; height: 100%; border-radius: 3px; background: var(--gold); transition: width .4s ease; }
+#setup-fill.busy { width: 30%; animation: setup-busy 1.4s ease-in-out infinite; }
+@keyframes setup-busy { from { transform: translateX(-100%); } to { transform: translateX(340%); } }
+#setup.error .enroll-note { color: var(--gold-light); text-align: left; line-height: 1.5; }
 .enroll-card {
   width: min(560px, 100%); padding: 26px 28px 22px; text-align: center; border-radius: 16px;
   background: rgba(15, 26, 51, 0.94); border: 1px solid rgba(201, 151, 59, 0.5); box-shadow: 0 18px 50px rgba(0,0,0,.45);

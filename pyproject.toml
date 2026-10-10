@@ -1,6 +1,6 @@
 [project]
 name = "sputnik"
-version = "0.1.0"
+version = "0.2.0"
 description = "Локальный голосовой ассистент Спутник: GigaAM + Ollama + CosyVoice 3"
 requires-python = ">=3.12,<3.13"
 dependencies = [
@@ -41,6 +41,10 @@ clone = [
 sputnik = "sputnik.main:main"
 sputnik-app = "sputnik.ui.app:main"
 sputnik-voice = "sputnik.voiceprep:main"
+
+# окно без консоли (на Windows — sputnik-window.exe для ярлыка)
+[project.gui-scripts]
+sputnik-window = "sputnik.ui.app:main"
 
 # NVIDIA (в том числе RTX 50xx, Blackwell) требует сборок PyTorch с CUDA 12.8+; на Mac — обычный PyPI (Metal)
 [tool.uv.sources]

@@ -318,6 +318,11 @@ def main():
 
     def run():
         try:
+            from .. import firstrun
+
+            bridge.emit("state", state="loading")
+            if not firstrun.run(bridge, log, forced_voice=args.tts):
+                return
             assistant = Assistant(speak=not args.no_voice, ui=bridge)
             bridge.assistant = assistant
             if args.no_voice:

@@ -680,6 +680,10 @@ def main():
     if args.model:
         config.LLM_MODEL = args.model
 
+    from . import firstrun
+
+    if not firstrun.run(NoUI(), log, forced_voice=args.tts):
+        sys.exit(1)
     assistant = Assistant(speak=not (args.text and args.mute))
     try:
         if args.text:

@@ -91,6 +91,7 @@ function handle(ev) {
     case "user": addMessage("user", ev.text, ev.guest); subtitle(ev.text, "user"); break;
     case "guest": $("guest").hidden = !ev.on; break;
     case "enroll": enroll(ev); break;
+    case "setup": setup(ev); break;
     case "say": {
       addMessage("assistant", ev.text);
       const duration = ev.frames ? (ev.frames.length / ev.fps) * 1000 : 0;
@@ -135,6 +136,32 @@ function enroll(ev) {
     : "Слушаю…";
   $("enroll-cancel").textContent = "Отмена";
   $("enroll-cancel").onclick = () => { bridge?.cancelEnroll(); box.hidden = true; };
+}
+
+// Первый запуск: скачивание моделей с прогрессом; ошибка остаётся на экране с объяснением
+function setup(ev) {
+  const box = $("setup"), fill = $("setup-fill");
+  if (ev.status === "done") { box.hidden = true; return; }
+  box.hidden = false;
+  if (ev.status === "error") {
+    box.classList.add("error");
+    $("setup-step").textContent = "Подготовка остановлена";
+    $("setup-title").textContent = "Не получилось";
+    fill.className = ""; fill.style.width = "0";
+    $("setup-detail").textContent = ev.text;
+    return;
+  }
+  box.classList.remove("error");
+  $("setup-step").textContent = `Первый запуск · шаг ${ev.step} из ${ev.steps}`;
+  $("setup-title").textContent = ev.title;
+  if (ev.total) {
+    fill.className = "";
+    fill.style.width = `${Math.min(100, (100 * ev.done) / ev.total).toFixed(1)}%`;
+  } else {
+    fill.style.width = "";
+    fill.className = "busy";
+  }
+  $("setup-detail").textContent = (ev.detail || "").replace(/(\d)\.(\d)/g, "$1,$2");
 }
 
 // Облик лица: золотая сетка, синяя маска или планета. Старое лицо останавливается, холст — новый.
@@ -309,6 +336,10 @@ async function main() {
       total: 5, phrase: "Съешь же ещё этих мягких французских булок да выпей чаю.", scores: [0.84, 0.79, 0.81, 0.77, 0.83], owner_min: 0.67 });
     if (params.has("scroll")) setTimeout(() => ($("settings").querySelector(".settings-body").scrollTop = 1e5), 300);
     if (params.has("guest")) $("guest").hidden = false;
+    // ?setupdemo — карточка первого запуска (?setupdemo=error — с ошибкой)
+    if (params.has("setupdemo")) setup(params.get("setupdemo") === "error"
+      ? { status: "error", text: "Не найдена Ollama — программа, в которой работает мозг Спутника. Установите её с сайта ollama.com и запустите Спутника снова." }
+      : { status: "progress", step: 2, steps: 3, title: "Голос: клон CosyVoice 3 (около 4,4 ГБ)", done: 1.9 * 2 ** 30, total: 4.4 * 2 ** 30, detail: "1.9 из 4.4 ГБ" });
     // ?demochat — пример разговора в журнале (для снимков в руководстве)
     if (params.has("demochat")) {
       $("messages").innerHTML = "";
