@@ -100,6 +100,10 @@ class PwMicrophone:
             raise RuntimeError("pw-record завершился — проверьте микрофон")
         return chunk
 
+    def lag(self) -> float:
+        """Сколько секунд записанного звука ещё не прочитано: на столько слушатель отстаёт от микрофона."""
+        return self._queue.qsize() * self.chunk / self.rate
+
     def clear(self):
         """Выбросить всё, что накопилось (например, эхо собственного ответа)."""
         while True:
@@ -189,6 +193,9 @@ class SdMicrophone:
             return self._queue.get(timeout=5)
         except queue.Empty:
             raise RuntimeError("микрофон молчит — проверьте, что он подключён и разрешён") from None
+
+    def lag(self) -> float:
+        return self._queue.qsize() * self.chunk / self.rate
 
     def clear(self):
         while True:

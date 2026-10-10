@@ -174,9 +174,12 @@ class Assistant:
             return True
         said = {w for _, text in self._spoken for w in _norm(text).split()}
 
-        def known(w: str) -> bool:  # то же слово или почти то же (распознавание эха неточное)
-            return w in said or any(len(w) >= 4 and abs(len(w) - len(s)) <= 2 and
-                                    SequenceMatcher(None, w, s).ratio() >= 0.8 for s in said)
+        def known(w: str) -> bool:
+            # то же слово или почти то же (распознавание эха неточное), либо конец длинного слова:
+            # подавление эха съедает начало, и от «аплодисменты» остаётся «менты»
+            return w in said or len(w) >= 4 and any(
+                abs(len(w) - len(s)) <= 2 and SequenceMatcher(None, w, s).ratio() >= 0.8 or
+                len(s) > len(w) and SequenceMatcher(None, w, s[-len(w):]).ratio() >= 0.8 for s in said)
 
         hits = sum(known(w) for w in words)
         return hits == len(words) if len(words) <= 2 else hits > len(words) / 2
@@ -630,9 +633,11 @@ class Assistant:
             if self.muted:
                 continue
             barged = turn["busy_start"] and can_barge()
+            # Когда фраза началась: слушатель может отставать от микрофона, если распознавание было занято.
+            onset = time.monotonic() - mic.lag() - len(audio) / config.MIC_RATE
+            after_speech = onset - self._spoke_until  # < 0 — началась, пока Спутник ещё звучал
             # Без подавления эха фраза, начатая, пока Спутник говорил, — это его собственный голос.
-            if not barged and (turn["busy_start"] or
-                               time.monotonic() - len(audio) / config.MIC_RATE + 0.3 < self._spoke_until):
+            if not barged and (turn["busy_start"] or after_speech < -0.3):
                 log("фон", "эхо собственной речи — пропускаю")
                 continue
             if turn["worker"]:
@@ -647,6 +652,11 @@ class Assistant:
                 self.ui.emit("state", state="dialog" if in_dialog else "idle")
                 continue
             addressed, request = find_request(text)
+            # Хвост собственной речи: эхо последних слов доходит до микрофона позже, чем закончилось
+            # воспроизведение (буферы звука, подавление эха). Свои же слова сразу после речи — не реплика.
+            if not barged and not addressed and after_speech < config.ECHO_TAIL_S and self.is_echo(text):
+                log("фон", f"{text}  (эхо своих слов через {after_speech:.1f} с — пропускаю)")
+                continue
             if not (addressed or in_dialog):
                 log("фон", f"{text}  (без обращения — пропускаю)")
                 continue
@@ -670,7 +680,8 @@ class Assistant:
                 request = f"{glue} {request}"
                 text = request
 
-            log("Вы" if who == "owner" else "Гость", f"{text}  → «{request}»  ({time.monotonic() - t0:.2f} с)")
+            gap = f", через {after_speech:.1f} с после меня" if 0 <= after_speech < 5 else ""
+            log("Вы" if who == "owner" else "Гость", f"{text}  → «{request}»  ({time.monotonic() - t0:.2f} с{gap})")
             turn["who"] = who
             turn["worker"] = threading.Thread(target=answer, args=(text, request, who), daemon=True)
             turn["worker"].start()

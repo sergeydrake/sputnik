@@ -72,6 +72,7 @@ ALARM_SOUND = _env("ALARM_SOUND", "/usr/share/sounds/freedesktop/stereo/alarm-cl
 MIC_RATE = 16000
 VAD_THRESHOLD = float(_env("VAD_THRESHOLD", "0.5"))
 SILENCE_END_MS = int(_env("SILENCE_END_MS", "1000"))  # пауза, после которой фраза считается законченной
+ECHO_TAIL_S = 1.5  # столько секунд после речи Спутника его же слова в микрофоне считаются эхом
 # Если фраза после паузы выглядит оборванной («и…», «напомни мне…», «ээ…»), ждём тишины подольше.
 SILENCE_EXTRA_MS = int(_env("SILENCE_EXTRA_MS", "2200"))
 SMART_PAUSE = _env("SMART_PAUSE", "1") == "1"

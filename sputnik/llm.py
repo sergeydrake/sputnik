@@ -4,6 +4,7 @@ import json
 import random
 import re
 import threading
+import unicodedata
 from collections.abc import Iterator
 from datetime import datetime
 from typing import TYPE_CHECKING
@@ -83,6 +84,11 @@ def now_in_words(now: datetime | None = None) -> str:
         time += f" {minutes} {_plural(m, 'минута', 'минуты', 'минут')}"
     date = f"{_ordinal(now.day, 'neut')} {_MONTHS[now.month - 1]} {_ordinal(now.year, 'gen')} года"
     return f"{_WEEKDAYS[now.weekday()]}, {date}, {time}"
+
+
+def _emoji(c: str) -> bool:
+    """Эмодзи и их служебные знаки; «°», «№» и обычные символы остаются."""
+    return (unicodedata.category(c) in ("So", "Cs") and ord(c) >= 0x2190) or c in "\u200d\ufe0f"
 
 
 class Brain:
@@ -317,7 +323,12 @@ class Brain:
             for tag in _TAG.findall(s):
                 if self.on_emotion and config.EMOTIONS_ON:
                     self.on_emotion(emotion_of(tag, s))
-            s = _INTERRUPT_NOTE.sub("", strip_tags(s)).strip(" (")
+            s = _INTERRUPT_NOTE.sub("", strip_tags(s))
+            # Эмодзи модель ставит вопреки промпту, а голос их не произносит: убираем, строку без слов — целиком
+            s = "".join(c for c in s if not _emoji(c))
+            s = re.sub(r"\s+([,.!?;:…])", r"\1", re.sub(r"\s{2,}", " ", s)).strip(" (")
+            if not any(c.isalnum() for c in s):
+                continue
             if self.guest:  # «сэр» — обращение к владельцу; модель иногда переносит его и на гостя
                 s = _drop_sir(s)
             if s:
