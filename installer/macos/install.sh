@@ -21,9 +21,9 @@ if [ ! -x "$ROOT/bin/uv" ]; then
   curl -LsSf https://astral.sh/uv/install.sh | env UV_INSTALL_DIR="$ROOT/bin" UV_NO_MODIFY_PATH=1 sh >/dev/null
 fi
 
-# torch для клона голоса выпускается только для Apple Silicon; на Intel — лёгкий набор (голос Piper)
-GROUPS=""
-[ "$(uname -m)" = "arm64" ] || GROUPS="--no-group clone"
+# Клон голоса на Mac пока работает только на процессоре и не успевает за речью — ставим лёгкий набор
+# без torch (голос Piper), это экономит больше гигабайта
+GROUPS="--no-group clone"
 
 echo "→ Устанавливаю Python и библиотеки…"
 cd "$APP"
