@@ -14,14 +14,21 @@ import httpx
 from num2words import num2words
 
 from . import config
-from .tools import SLOW, Tools
+from .tools import SLOW, Tools, groups_for
 
 if TYPE_CHECKING:
     from .memory import Memory
 
 _WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
-# Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
+# Гостю модель иногда обещает то, чего для него сделать нельзя: «записано», «буду напоминать каждый день».
+_PROMISE = re.compile(
+    r"\b(?:записа(?:л|ла|но|на|ны)\b|запиш(?:у|ем)\b|записываю (?:напоминани|заметк|в заметк)\w*|запланир\w*|"
+    r"сохран(?:ил|ила|ено|ена|ю)\b|запомн(?:ил|ила|ю|им)\b|напомн(?:ю|им)\b|отметил\w*|готово\b|сделано\b|будильник\w* сработа\w*|"
+    r"(?<!не )(?:могу|смогу) (?:напомнить|записать|запомнить)|буду (?:напоминать|спрашивать)|"
+    r"(?:напоминани|будильник)\w* (?:установлен|поставлен|создан|активирован|заведён)\w*|"
+    r"постав(?:ил|лю) напоминани\w*|добавил\w* (?:в )?(?:заметк|напомин)\w*)", re.I)
 REPEAT_ANSWERS = 6  # с предложениями скольких последних ответов сравниваем новое
+# Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 
 
@@ -113,6 +120,9 @@ class Brain:
         # свою же фразу в каждый ответ (видит её в истории). Повтор не произносим и не пишем в историю.
         self._said: list[list[str]] = []  # по ответу: нормализованные предложения
         self._repeats: list[str] = []  # выброшенные в текущем ответе — как они есть в тексте модели
+        self._promises: list[str] = []  # невыполнимые обещания гостю, выброшенные в текущем ответе
+        self._asked_personal = self._timer_set = False  # гость просил записать или напомнить; таймер поставлен
+        self._spoken_count = 0
         self.on_emotion = None  # окно приложения: показать выражение лица (см. config.EMOTION_PROMPT)
         self._client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(120, connect=5))
         # Закрепление памяти идёт в фоне отдельным клиентом и по одному за раз.
@@ -234,7 +244,11 @@ class Brain:
         self._add("user", text)
         self.tools.route(text)
         self._said = (self._said + [[]])[-REPEAT_ANSWERS - 1:]
-        self._repeats = []
+        self._repeats, self._promises = [], []
+        self._asked_personal = self.guest and bool(groups_for(text) & {"time", "notes"} or
+                                                    re.search(r"\b(?:запомн|запиш|напомн)", text, re.I))
+        self._spoken_count = 0
+        self._timer_set = False  # гостю можно таймер: «напомню через минуту» тогда правда
         self._buf = ""  # обрывок предыдущего ответа, если его перебили
         with self._history_lock:
             history = [{k: v for k, v in m.items() if k != "id"} for m in self.history]
@@ -262,6 +276,9 @@ class Brain:
                     log("модель", "пустой ответ — спрашиваю ещё раз со всеми инструментами")
                     continue
                 if not calls:
+                    if self._promises and not self._spoken_count:  # выбросили всё, что модель сказала
+                        self._promises.append("")
+                        yield config.GUEST_CANT
                     break
                 # Интернет отвечает не сразу: если модель молча ушла за данными — предупредим.
                 if not content.strip() and any(c["function"]["name"] in SLOW for c in calls):
@@ -277,6 +294,7 @@ class Brain:
                 for call, desc in zip(calls, described):
                     fn = call["function"]
                     result = self.tools.call(fn["name"], fn.get("arguments") or {})
+                    self._timer_set |= fn["name"] == "set_timer" and not result.startswith("Ошибка")
                     log("инструмент", f"{desc} → {result}")
                     messages.append(self._add("tool", result, stored=f"{fn['name']} → {result}",
                                               tool_name=fn["name"]))
@@ -289,6 +307,14 @@ class Brain:
         finally:
             for raw in self._repeats:
                 answer = answer.replace(raw, "", 1)
+            for i, raw in enumerate(self._promises):  # в историю — то же, что прозвучало
+                said_cant = i == 0 and self._asked_personal
+                if raw:
+                    answer = answer.replace(raw, config.GUEST_CANT if said_cant else "", 1)
+                elif not said_cant:
+                    answer += " " + config.GUEST_CANT
+            if self._promises:
+                log("модель", f"обещание гостю, которое не выполнить, — убираю: {' | '.join(self._promises)}")
             if self._repeats:
                 log("модель", f"повтор из прошлых ответов — пропускаю: {' | '.join(self._repeats)}")
             # Даже если ответ прервали, в историю попадает то, что успели сгенерировать.
@@ -336,6 +362,14 @@ class Brain:
             if self._repeated(s):
                 self._repeats.append(s.strip())
                 continue
+            if self.guest and not self._timer_set and _PROMISE.search(strip_tags(s)):
+                # Записать и напомнить гостю нечем: такое обещание — неправда. Если он об этом просил —
+                # честный ответ (один раз), иначе фраза просто не звучит.
+                self._promises.append(s.strip())
+                if len(self._promises) == 1 and self._asked_personal:
+                    self._spoken_count += 1
+                    yield config.GUEST_CANT
+                continue
             for tag in _TAG.findall(s):
                 if self.on_emotion and config.EMOTIONS_ON:
                     self.on_emotion(emotion_of(tag, s))
@@ -348,6 +382,7 @@ class Brain:
             if self.guest:  # «сэр» — обращение к владельцу; модель иногда переносит его и на гостя
                 s = _drop_sir(s)
             if s:
+                self._spoken_count += 1
                 yield s
 
     def _repeated(self, sentence: str) -> bool:
