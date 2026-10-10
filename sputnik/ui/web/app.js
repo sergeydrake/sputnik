@@ -1,0 +1,334 @@
+// Связь окна с Python-ядром Спутника (QWebChannel). Без Qt страница открывается в демо-режиме.
+import { Face, EMOTIONS } from "./face.js";
+import { OrbFace } from "./orb.js";
+import { SettingsPanel } from "./settings.js";
+
+const $ = (id) => document.getElementById(id);
+const STATUS = {
+  loading: "Загрузка…", idle: "Жду обращения", dialog: "Разговор", listening: "Слушаю",
+  thinking: "Думаю", speaking: "Говорю", muted: "Микрофон выключен", saving: "Сохраняю память…",
+};
+
+let face, bridge = null, muted = false, state = "loading";
+let sayTimers = [];
+let panel, head, skin = "classic", applyLog = () => {};
+
+function setState(name) {
+  state = name;
+  face.setState(muted && ["idle", "dialog", "listening"].includes(name) ? "muted" : name);
+  const shown = muted && ["idle", "dialog", "listening"].includes(name) ? "muted" : name;
+  $("status").dataset.state = shown;
+  $("status-text").textContent = STATUS[shown] || name;
+  $("stop").hidden = !["thinking", "speaking"].includes(name);
+}
+
+function interrupt() {
+  if (!["thinking", "speaking"].includes(state)) return;
+  if (bridge) bridge.interrupt();
+  else hush();
+}
+
+function hush() {
+  face.stopSpeaking();
+  $("subtitle").classList.remove("show");
+  for (const t of sayTimers) clearTimeout(t);
+  sayTimers = [];
+}
+
+function addMessage(kind, text, guest = false) {
+  const box = $("messages");
+  box.querySelector(".empty")?.remove();
+  const el = document.createElement("div");
+  el.className = `msg ${kind}${guest ? " guest" : ""}`;
+  if (kind !== "system") {
+    const who = document.createElement("span");
+    who.className = "who";
+    who.textContent = kind === "user" ? (guest ? "Гость" : "Вы") : "Спутник";
+    el.append(who);
+  }
+  el.append(document.createTextNode(text));
+  // фразы одного ответа собираются в одно сообщение
+  const last = box.lastElementChild;
+  if (kind === "assistant" && last?.classList.contains("assistant") && last.dataset.open === "1") {
+    last.append(document.createTextNode(" " + text));
+  } else {
+    if (kind === "assistant") el.dataset.open = "1";
+    box.append(el);
+  }
+  if (kind === "user") box.querySelectorAll(".assistant[data-open='1']").forEach((m) => (m.dataset.open = "0"));
+  box.scrollTop = box.scrollHeight;
+}
+
+let subtitleTimer;
+function subtitle(text, who = "assistant", hold = 0) {
+  const el = $("subtitle");
+  el.textContent = text;
+  el.classList.toggle("user", who === "user");
+  el.classList.add("show");
+  clearTimeout(subtitleTimer);
+  subtitleTimer = setTimeout(() => el.classList.remove("show"), Math.max(hold, 2500 + text.length * 45));
+}
+
+function toast(text) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.innerHTML = '<svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l2 2H4zM10 21h4"/></svg>';
+  el.append(document.createTextNode(text));
+  $("toasts").append(el);
+  setTimeout(() => { el.classList.add("out"); setTimeout(() => el.remove(), 500); }, 12000);
+}
+
+function setMuted(value) {
+  muted = value;
+  $("mic").classList.toggle("muted", muted);
+  $("mic").title = muted ? "Микрофон выключен — нажмите, чтобы включить" : "Микрофон включён — нажмите, чтобы Спутник не слушал";
+  setState(state);
+}
+
+function handle(ev) {
+  switch (ev.type) {
+    case "state": setState(ev.state); break;
+    case "user": addMessage("user", ev.text, ev.guest); subtitle(ev.text, "user"); break;
+    case "guest": $("guest").hidden = !ev.on; break;
+    case "enroll": enroll(ev); break;
+    case "say": {
+      addMessage("assistant", ev.text);
+      const duration = ev.frames ? (ev.frames.length / ev.fps) * 1000 : 0;
+      const start = performance.now() + (ev.delay || 0) * 1000;
+      if (ev.frames) face.speak(ev.frames, ev.fps, start);
+      sayTimers.push(setTimeout(() => subtitle(ev.text, "assistant", duration + 1200), (ev.delay || 0) * 1000));
+      break;
+    }
+    case "hush": hush(); break;
+    case "emotion": face.setEmotion(ev.emotion); break;
+    case "notice": toast(ev.text); break;
+    case "muted": setMuted(ev.muted); break;
+    case "log": addMessage("system", ev.text); break;
+    case "history": ev.messages.forEach(([kind, text]) => addMessage(kind, text)); break;
+    case "settings": applyLocal(ev.values); panel.update(ev.values, ev.options); break;
+  }
+}
+
+// запись образца голоса: фразы по одной, ядро слушает и сообщает, принята ли фраза
+function enroll(ev) {
+  const box = $("enroll");
+  if (ev.status === "cancel") { box.hidden = true; return; }
+  box.hidden = false;
+  const note = $("enroll-note");
+  if (ev.status === "done") {
+    $("enroll-step").textContent = "Готово";
+    $("enroll-hint").textContent = "";
+    $("enroll-phrase").textContent = "Голос записан";
+    const scores = ev.scores.map((x) => x.toFixed(2).replace(".", ",")).join(" · ");
+    note.className = "enroll-note";
+    note.textContent = `Похожесть ваших фраз друг на друга: ${scores}. Порог узнавания: ${ev.owner_min.toFixed(2).replace(".", ",")}.`;
+    $("enroll-cancel").textContent = "Закрыть";
+    $("enroll-cancel").onclick = () => { box.hidden = true; bridge?.getSettings(); };
+    return;
+  }
+  $("enroll-step").textContent = `Фраза ${ev.step} из ${ev.total}`;
+  $("enroll-hint").textContent = "Прочитайте вслух обычным голосом:";
+  $("enroll-phrase").textContent = `«${ev.phrase}»`;
+  note.className = ev.status === "retry" ? "enroll-note warn" : "enroll-note";
+  note.textContent = ev.status === "retry"
+    ? `Не расслышал целиком${ev.heard ? ` («${ev.heard}»)` : ""} — повторите, пожалуйста.`
+    : "Слушаю…";
+  $("enroll-cancel").textContent = "Отмена";
+  $("enroll-cancel").onclick = () => { bridge?.cancelEnroll(); box.hidden = true; };
+}
+
+// Облик лица: золотая сетка, синяя маска или планета. Старое лицо останавливается, холст — новый.
+function setSkin(name) {
+  name = ["classic", "mask", "orb"].includes(name) ? name : "classic";
+  if (face && name === skin) return;
+  let canvas = $("face");
+  const prev = face;
+  if (prev) {
+    prev.dispose();
+    const fresh = canvas.cloneNode(false);
+    canvas.replaceWith(fresh);
+    canvas = fresh;
+  }
+  skin = name;
+  face = name === "orb" ? new OrbFace(canvas, head) : new Face(canvas, head, { look: name });
+  if (prev) {
+    face.sky.setLevel(skyLevel);
+    face.emotionScale = prev.emotionScale;
+    face.setState(prev.state);
+    applyLog();
+  }
+}
+
+let skyLevel = "normal";
+
+// настройки, которые действуют в самом окне
+function applyLocal(v) {
+  if ("skin" in v) setSkin(v.skin);
+  if ("sky" in v) skyLevel = v.sky;
+  if ("sky" in v) face.sky.setLevel(v.sky);
+  if ("emotion_strength" in v) face.emotionScale = { quiet: 0.6, normal: 1, bright: 1.4 }[v.emotion_strength] ?? 1;
+  if ("emotions" in v && !v.emotions) face.setEmotion("нейтрально");
+}
+
+function send(text) {
+  text = text.trim();
+  if (!text) return;
+  if (bridge) bridge.sendText(text);
+  else demoAnswer(text);
+}
+
+// --- демо-режим: страница открыта без Qt (в браузере) ---
+
+function syllables(text) {
+  // грубая имитация речи: гласные раскрывают рот, о/у — округляют, и/е — растягивают
+  const frames = [];
+  for (const ch of text.toLowerCase()) {
+    let f = [0.05, 0, 0];
+    if ("аяё".includes(ch)) f = [0.85, 0, 0.1];
+    else if ("оу".includes(ch)) f = [0.5, 0.9, 0];
+    else if ("юы".includes(ch)) f = [0.4, 0.5, 0.2];
+    else if ("иеэ".includes(ch)) f = [0.45, 0, 0.85];
+    else if (" ,.".includes(ch)) f = [0, 0, 0];
+    else if ("мбп".includes(ch)) f = [0, 0, 0];
+    else f = [0.2, 0, 0.2];
+    for (let i = 0; i < 5; i++) frames.push(f);
+  }
+  return frames;
+}
+
+function demoAnswer(text) {
+  handle({ type: "user", text });
+  setState("thinking");
+  setTimeout(() => {
+    const answer = "Безусловно, сэр. Это демонстрация: так я буду выглядеть, когда отвечаю.";
+    handle({ type: "emotion", emotion: "радость" });
+    setState("speaking");
+    const frames = syllables(answer);
+    handle({ type: "say", text: answer, frames, fps: 60 });
+    setTimeout(() => setState("dialog"), (frames.length / 60) * 1000 + 300);
+  }, 900);
+}
+
+function demoPanel() {
+  const panel = $("demo");
+  panel.hidden = false;
+  panel.append(Object.assign(document.createElement("b"), { textContent: "Эмоция" }));
+  for (const name of Object.keys(EMOTIONS)) {
+    const b = Object.assign(document.createElement("button"), { textContent: name });
+    b.onclick = () => face.setEmotion(name, 1e9);
+    panel.append(b);
+  }
+  panel.append(Object.assign(document.createElement("b"), { textContent: "Состояние" }));
+  for (const name of ["idle", "dialog", "listening", "thinking", "speaking"]) {
+    const b = Object.assign(document.createElement("button"), { textContent: STATUS[name] });
+    b.onclick = () => setState(name);
+    panel.append(b);
+  }
+  panel.append(Object.assign(document.createElement("b"), { textContent: "Речь" }));
+  const say = Object.assign(document.createElement("button"), { textContent: "Сказать фразу" });
+  say.onclick = () => {
+    const text = "Добрый вечер, сэр. Все системы работают нормально, погода отличная.";
+    setState("speaking");
+    const frames = syllables(text);
+    handle({ type: "say", text, frames, fps: 60 });
+    setTimeout(() => setState("dialog"), (frames.length / 60) * 1000 + 300);
+  };
+  panel.append(say);
+}
+
+// --- запуск ---
+
+async function main() {
+  head = await (await fetch("head.json")).json();
+  const params = new URLSearchParams(location.search);
+  setSkin(params.get("look") || "classic"); // ?look=classic|mask|orb — облик при запуске
+  const narrow = () => window.innerWidth < 860;
+  let logHidden = narrow() || params.has("nolog");
+  let settingsOpen = params.has("settings");
+  applyLog = () => {
+    const side = settingsOpen || !logHidden;
+    document.body.classList.toggle("log-hidden", logHidden);
+    document.body.classList.toggle("settings-open", settingsOpen);
+    document.body.classList.toggle("side", side);
+    $("toggle-log").classList.toggle("on", !logHidden && !settingsOpen);
+    $("toggle-settings").classList.toggle("on", settingsOpen);
+    face.offsetX = side && !narrow() ? -9 : 0;
+  };
+  applyLog();
+  window.addEventListener("resize", applyLog);
+  $("toggle-log").onclick = () => {
+    if (settingsOpen) { settingsOpen = false; logHidden = false; } else logHidden = !logHidden;
+    applyLog();
+  };
+  $("toggle-settings").onclick = () => {
+    settingsOpen = !settingsOpen;
+    if (settingsOpen) bridge?.getSettings();
+    applyLog();
+  };
+  panel = new SettingsPanel($("settings"), {
+    save: (changes) => bridge?.saveSettings(JSON.stringify(changes)),
+    onLocal: applyLocal,
+  });
+  panel.actions = {
+    enroll: () => { bridge?.startEnroll(); enroll({ status: "listen", step: 1, total: 5, phrase: "…" }); },
+    forget: () => bridge?.forgetVoice(),
+  };
+  $("messages").innerHTML = '<div class="empty">Скажите «Спутник, …» или напишите внизу</div>';
+
+  $("form").onsubmit = (e) => { e.preventDefault(); send($("input").value); $("input").value = ""; };
+  $("stop").onclick = interrupt;
+  $("guest").onclick = () => { bridge?.confirmOwner(); $("guest").hidden = true; };
+  $("mic").onclick = () => { setMuted(!muted); bridge?.setMuted(muted); };
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { $("input").blur(); interrupt(); }
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && document.activeElement !== $("input")) $("input").focus();
+  });
+
+  if (window.qt?.webChannelTransport) {
+    new QWebChannel(qt.webChannelTransport, (channel) => {
+      bridge = channel.objects.bridge;
+      bridge.event.connect((s) => handle(JSON.parse(s)));
+      bridge.ready();
+      bridge.getSettings();
+    });
+  } else {
+    setTimeout(() => setState("dialog"), 1500);
+    panel.update({ style: "butler", model: "sputnik-tlite", tts: "clone", always_listen: false, pause_ms: 1000,
+      smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "classic", emotions: true, emotion_strength: "normal", sky: "normal",
+      lip_delay: 0.12, system_log: true, voice_id: true }, {
+      styles: [{ id: "butler", title: "Дворецкий", about: "На «вы» и «сэр», невозмутимо, с тонкой британской иронией" },
+        { id: "friend", title: "Друг", about: "На «ты», тепло и по-простому, как старый приятель" },
+        { id: "business", title: "Деловой", about: "На «вы», коротко и по делу, без шуток" },
+        { id: "wit", title: "Остряк", about: "На «ты», с шутками и добрыми подколками, но по делу точно" }],
+      models: [{ name: "sputnik-tlite", size_gb: 5.0, note: "T-lite с исправленным шаблоном — рекомендуется" }, { name: "llama3.2", size_gb: 2.0, note: "" }],
+      voices: [{ id: "clone", title: "Клон", about: "CosyVoice 3, голос из voices/jarvis.wav" }, { id: "piper", title: "Piper", about: "Быстрее и легче, голос Дмитрий" }],
+      voice: { available: true, enrolled: params.has("enrolled"), date: "2026-10-10 03:40" },
+    });
+    // ?enrolldemo=2 — карточка записи образца на этом шаге; ?scroll — раздел настроек прокручен вниз
+    if (params.has("enrolldemo")) enroll({ status: params.get("enrolldemo") === "done" ? "done" : "listen", step: +params.get("enrolldemo") || 1,
+      total: 5, phrase: "Съешь же ещё этих мягких французских булок да выпей чаю.", scores: [0.84, 0.79, 0.81, 0.77, 0.83], owner_min: 0.67 });
+    if (params.has("scroll")) setTimeout(() => ($("settings").querySelector(".settings-body").scrollTop = 1e5), 300);
+    if (params.has("guest")) $("guest").hidden = false;
+    // ?demochat — пример разговора в журнале (для снимков в руководстве)
+    if (params.has("demochat")) {
+      $("messages").innerHTML = "";
+      [["user", "Спутник, какая погода завтра?"],
+       ["assistant", "Завтра от семи до четырнадцати градусов, пасмурно, без осадков, сэр."],
+       ["user", "Напомни в семь вечера позвонить маме."],
+       ["assistant", "Готово, сэр. Напомню сегодня в девятнадцать ноль-ноль."]].forEach(([k, t]) => addMessage(k, t));
+      subtitle("Готово, сэр. Напомню сегодня в девятнадцать ноль-ноль.", "assistant", 1e9);
+      face.setEmotion("радость", 1e9);
+    }
+    if (!params.has("clean")) demoPanel();
+    if (params.has("still")) face.assemble = 1;
+    // ?pose=jawOpen:1,smileL:0.5 — проверка отдельных морфов
+    if (params.has("pose")) face.pose = Object.fromEntries(params.get("pose").split(",").map((p) => [p.split(":")[0], +p.split(":")[1]]));
+    if (params.has("emotion")) face.setEmotion(params.get("emotion"), 1e9);
+    // ?meteor=3, ?sat=1 — падающая звезда / пролёт спутника через столько секунд; ?sky=quiet|off
+    if (params.has("meteor")) face.sky.trigger("meteor", +params.get("meteor"));
+    if (params.has("sat")) face.sky.trigger("sat", +params.get("sat"));
+    if (params.has("sky")) face.sky.setLevel(params.get("sky"));
+  }
+}
+
+main();

@@ -1,0 +1,322 @@
+"""Мозг: локальная LLM через Ollama, ответ отдаётся по предложениям по мере генерации."""
+
+import json
+import random
+import re
+import threading
+from collections.abc import Iterator
+from datetime import datetime
+from typing import TYPE_CHECKING
+
+import httpx
+from num2words import num2words
+
+from . import config
+from .tools import SLOW, Tools
+
+if TYPE_CHECKING:
+    from .memory import Memory
+
+_WEEKDAYS = ["понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье"]
+# Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
+_SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
+
+
+# Метка выражения лица в начале ответа: «[радость] …» (см. config.EMOTION_PROMPT).
+_TAG = re.compile(r"\[\s*([а-яёА-ЯЁ ]{3,24}?)\s*\]\s*")
+# Плохие новости и соболезнования не произносят с улыбкой, даже если модель поставила «радость».
+_SAD_WORDS = re.compile(r"к сожалению|соболезн|умер|погиб|жаль|увы", re.IGNORECASE)
+
+
+# Старая пометка о перебивании: могла остаться в истории разговора, модель повторяла её вслух.
+_INTERRUPT_NOTE = re.compile(r"\(\s*пользователь перебил\s*\)", re.IGNORECASE)
+
+
+def _drop_sir(text: str) -> str:
+    """«Конечно, сэр, сейчас» → «Конечно, сейчас»; «Готово, сэр.» → «Готово.»; «Сэр, вот» → «Вот»."""
+    text = re.sub(r",\s*сэр\s*,", ",", text, flags=re.IGNORECASE)
+    text = re.sub(r",?\s*\bсэр\b(?=\s*[.!?…]|\s*$)", "", text, flags=re.IGNORECASE)
+    text = re.sub(r"^\s*сэр\b\s*[,!]?\s*", "", text, flags=re.IGNORECASE).strip()
+    return text[:1].upper() + text[1:]
+
+
+def strip_tags(text: str) -> str:
+    return _TAG.sub("", text)
+
+
+def emotion_of(tag: str, sentence: str) -> str:
+    """Метка модели → выражение из config.EMOTIONS; незнакомая метка — нейтральное лицо."""
+    tag = tag.strip().lower()
+    emotion = tag if tag in config.EMOTIONS else config.EMOTION_ALIASES.get(tag, "нейтрально")
+    if emotion in ("радость", "ирония") and _SAD_WORDS.search(sentence):
+        emotion = "сочувствие"
+    return emotion
+
+
+_MONTHS = ["января", "февраля", "марта", "апреля", "мая", "июня",
+           "июля", "августа", "сентября", "октября", "ноября", "декабря"]
+
+
+def _plural(n: int, one: str, few: str, many: str) -> str:
+    if n % 10 == 1 and n % 100 != 11:
+        return one
+    if 2 <= n % 10 <= 4 and not 12 <= n % 100 <= 14:
+        return few
+    return many
+
+
+def _ordinal(n: int, case: str) -> str:
+    """Порядковое числительное: case="neut" — «восьмое», case="gen" — «восьмого»."""
+    word = num2words(n, lang="ru", to="ordinal")
+    endings = {"neut": {"ий": "ье", "ый": "ое", "ой": "ое"},
+               "gen": {"ий": "ьего", "ый": "ого", "ой": "ого"}}[case]
+    return word[:-2] + endings.get(word[-2:], word[-2:])
+
+
+def now_in_words(now: datetime | None = None) -> str:
+    """«среда, восьмое октября две тысячи двадцать шестого года, семь часов тридцать девять минут»."""
+    now = now or datetime.now()
+    h, m = now.hour, now.minute
+    time = f"{num2words(h, lang='ru')} {_plural(h, 'час', 'часа', 'часов')}"
+    if m:
+        minutes = re.sub(r"\bодин\b", "одна", re.sub(r"\bдва\b", "две", num2words(m, lang="ru")))
+        time += f" {minutes} {_plural(m, 'минута', 'минуты', 'минут')}"
+    date = f"{_ordinal(now.day, 'neut')} {_MONTHS[now.month - 1]} {_ordinal(now.year, 'gen')} года"
+    return f"{_WEEKDAYS[now.weekday()]}, {date}, {time}"
+
+
+class Brain:
+    """Диалог с LLM. Текущий разговор — в self.history, всё остальное — в долговременной памяти."""
+
+    def __init__(self, memory: "Memory", guest: bool = False):
+        from .tools import GUEST_TOOLS
+
+        self.memory = memory
+        # Гость (чужой голос): своя история, без долговременной памяти и личных инструментов;
+        # его слова не записываются в память и не становятся «фактами о пользователе».
+        self.guest = guest
+        self._guest_ids = 0
+        self.history: list[dict] = []  # {"role", "content", "id"} — id реплики в памяти
+        self.summary = ""  # сводка начала разговора, который уже не помещается в историю
+        self.dialog = self._new_dialog_id()
+        self.tools = Tools(memory, llm=self._complete, allowed=GUEST_TOOLS if guest else None)
+        self._buf = ""
+        self.on_emotion = None  # окно приложения: показать выражение лица (см. config.EMOTION_PROMPT)
+        self._client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(120, connect=5))
+        # Закрепление памяти идёт в фоне отдельным клиентом и по одному за раз.
+        self._bg_client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(300, connect=5))
+        self._bg_lock = threading.Lock()
+        self._history_lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        # Разговоры, которые не успели закрепить (программа упала или её закрыли) — закрепляем сейчас.
+        for dialog in [] if guest else memory.pending_dialogs():
+            self._background(self._consolidate, dialog, "", True)
+
+    @staticmethod
+    def _new_dialog_id() -> str:
+        return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
+
+    def _system(self) -> str:
+        # Дату и время даём словами и в начале: в конце промпта модель их чаще искажает.
+        # Цифрами — для инструментов (напоминание «в семь вечера» → at="19:00").
+        character = config.phrase("character")
+        if self.guest:  # «сэр» и «ты» — для владельца; с гостем — на «вы»
+            character = re.sub(r"[^.]*(«сэр»|«ты»)[^.]*\.", "", character).strip() + \
+                " С собеседником говоришь на «вы» и не называешь его «сэр»."
+        parts = [f"Сейчас {now_in_words()} ({datetime.now():%Y-%m-%d %H:%M}).",
+                 config.SYSTEM_PROMPT.replace("{character}", character)]
+        if self.on_emotion and config.EMOTIONS_ON:
+            congrats = "Поздравляю!" if self.guest else config.phrase("congrats")
+            parts.append(config.EMOTION_PROMPT.replace("{congrats}", congrats))
+        if self.guest:
+            parts.append(config.GUEST_PROMPT)
+        elif block := self.memory.prompt_block(self.summary):
+            parts.append(block)
+        return "\n\n".join(parts)
+
+    def _add(self, role: str, text: str, stored: str | None = None, **extra) -> dict:
+        """Добавить реплику в историю и в память. extra — поля для модели (tool_calls, tool_name),
+        stored — как записать реплику в память текстом, если не так, как text."""
+        if self.guest:
+            self._guest_ids += 1
+            msg_id = self._guest_ids
+        else:
+            msg_id = self.memory.add_message(self.dialog, role, stored or text)
+        msg = {"role": role, "content": text, **extra}
+        with self._history_lock:
+            self.history.append({**msg, "id": msg_id})
+        return msg
+
+    # --- закрепление памяти ---
+
+    def _background(self, fn, *args):
+        thread = threading.Thread(target=fn, args=args, daemon=True)
+        thread.start()
+        self._threads = [t for t in self._threads if t.is_alive()] + [thread]
+
+    def _consolidate(self, dialog: str, summary: str, final: bool, upto_id: int | None = None) -> str | None:
+        from .main import log
+
+        with self._bg_lock:
+            try:
+                return self.memory.consolidate(self._bg_client, dialog, upto_id, summary, final)
+            except Exception as e:  # реплики остаются незакреплёнными — повторим при следующем запуске
+                log("память", f"не удалось закрепить разговор: {e}")
+                return None
+
+    def _compact(self, dialog: str, upto_id: int):
+        """Сжать в сводку начало разговора, которое вытесняется из истории."""
+        summary = self._consolidate(dialog, self.summary, False, upto_id)
+        if summary is None or dialog != self.dialog:
+            return
+        with self._history_lock:
+            self.summary = summary
+            self.history = [m for m in self.history if m["id"] > upto_id]
+
+    def _maybe_compact(self):
+        keep = config.HISTORY_TURNS * 2
+        with self._history_lock:
+            if len(self.history) <= keep + 2:  # сжимаем пачками, а не по одной реплике
+                return
+            if self.guest:  # разговор гостя в память не идёт — просто забываем начало
+                self.history = self.history[-keep:]
+                return
+            upto_id = self.history[-keep - 1]["id"]
+        self._background(self._compact, self.dialog, upto_id)
+
+    def end_dialog(self, wait: bool = False):
+        """Закончить разговор: закрепить его в памяти и начать новый с чистой историей."""
+        with self._history_lock:
+            dialog, summary, had_messages = self.dialog, self.summary, bool(self.history)
+            self.dialog, self.summary, self.history = self._new_dialog_id(), "", []
+        if had_messages and not self.guest:
+            self._background(self._consolidate, dialog, summary, True)
+        if wait:
+            for thread in self._threads:
+                thread.join()
+
+    def reset(self):
+        self.end_dialog()
+
+    # --- разговор ---
+
+    def add_assistant(self, text: str):
+        """Реплика Спутника не в ответ на вопрос — например, сработавшее напоминание."""
+        self._add("assistant", text)
+
+    def remember(self, user: str, assistant: str):
+        """Добавить в историю обмен репликами, на который ответили без LLM."""
+        self._add("user", user)
+        self._add("assistant", assistant)
+
+    def ask(self, text: str) -> Iterator[str]:
+        """Отправить реплику и получать ответ по предложениям.
+
+        Если модель вызывает инструменты, выполняем их и отправляем результаты обратно — пока она не
+        ответит текстом (не больше MAX_TOOL_ROUNDS раундов).
+        """
+        from .main import log
+
+        self._add("user", text)
+        self._buf = ""  # обрывок предыдущего ответа, если его перебили
+        with self._history_lock:
+            history = [{k: v for k, v in m.items() if k != "id"} for m in self.history]
+        # История ограничена сжатием (_maybe_compact), поэтому отправляем её целиком.
+        messages = [{"role": "system", "content": self._system()}] + history
+
+        answer = ""
+        try:
+            for _ in range(config.MAX_TOOL_ROUNDS):
+                content, calls = "", []
+                for piece, call in self._stream(messages):
+                    if call:
+                        calls.append(call)
+                        continue
+                    content += piece
+                    answer += piece
+                    yield from self._sentences(piece)
+                yield from self._sentences("", flush=True)
+                if not calls:
+                    break
+                # Интернет отвечает не сразу: если модель молча ушла за данными — предупредим.
+                if not content.strip() and any(c["function"]["name"] in SLOW for c in calls):
+                    yield random.choice(config.phrase("wait"))
+                # Вызовы и результаты остаются в истории: иначе модель видит свои прошлые «Записано, сэр»
+                # без вызовов и начинает отвечать так же — не вызывая инструмент.
+                described = [f"{c['function']['name']}({json.dumps(c['function'].get('arguments'), ensure_ascii=False)})"
+                             for c in calls]
+                messages.append(self._add("assistant", content,
+                                          stored=f"{strip_tags(content)} [вызов: {'; '.join(described)}]",
+                                          tool_calls=calls))
+                for call, desc in zip(calls, described):
+                    fn = call["function"]
+                    result = self.tools.call(fn["name"], fn.get("arguments") or {})
+                    log("инструмент", f"{desc} → {result}")
+                    messages.append(self._add("tool", result, stored=f"{fn['name']} → {result}",
+                                              tool_name=fn["name"]))
+                answer = ""  # в историю пойдёт только итоговый ответ после инструментов
+        except GeneratorExit:
+            # Перебили: ответ обрывается многоточием. Пометку словами («(перебили)») модель
+            # начинала повторять вслух, поэтому её нет ни в истории, ни в памяти.
+            answer = answer.strip() + "…"
+            raise
+        finally:
+            # Даже если ответ прервали, в историю попадает то, что успели сгенерировать.
+            # Модели метка остаётся в истории (иначе она перестанет их ставить), в память — без меток.
+            self._add("assistant", answer.strip() or "…", stored=strip_tags(answer).strip() or "…")
+            self._maybe_compact()
+
+    def _complete(self, prompt: str) -> str:
+        """Разовый запрос к модели без истории и инструментов (выжимка страницы и т. п.)."""
+        resp = self._client.post("/api/chat", json={
+            "model": config.LLM_MODEL, "messages": [{"role": "user", "content": prompt}], "stream": False,
+            "think": False, "keep_alive": "30m", "options": {"temperature": 0.2, "num_ctx": config.LLM_CTX}})
+        resp.raise_for_status()
+        return resp.json()["message"]["content"]
+
+    def _stream(self, messages: list[dict]) -> Iterator[tuple[str, dict | None]]:
+        """Один запрос к модели: кусочки текста ("текст", None) и вызовы инструментов ("", вызов)."""
+        payload = {
+            "model": config.LLM_MODEL,
+            "messages": messages,
+            "tools": self.tools.schemas,
+            "stream": True,
+            "think": False,
+            "keep_alive": "30m",
+            "options": {"temperature": config.LLM_TEMPERATURE, "num_ctx": config.LLM_CTX},
+        }
+        with self._client.stream("POST", "/api/chat", json=payload) as resp:
+            resp.raise_for_status()
+            for line in resp.iter_lines():
+                if not line:
+                    continue
+                msg = json.loads(line).get("message", {})
+                for call in msg.get("tool_calls") or []:
+                    yield "", call
+                if msg.get("content"):
+                    yield msg["content"], None
+
+    def _sentences(self, piece: str, flush: bool = False) -> Iterator[str]:
+        """Копить текст и отдавать законченные предложения; flush — отдать остаток."""
+        self._buf += piece
+        *sentences, self._buf = _SENTENCE_END.split(self._buf)
+        if flush:
+            sentences, self._buf = sentences + [self._buf], ""
+        for s in sentences:
+            for tag in _TAG.findall(s):
+                if self.on_emotion and config.EMOTIONS_ON:
+                    self.on_emotion(emotion_of(tag, s))
+            s = _INTERRUPT_NOTE.sub("", strip_tags(s)).strip(" (")
+            if self.guest:  # «сэр» — обращение к владельцу; модель иногда переносит его и на гостя
+                s = _drop_sir(s)
+            if s:
+                yield s
+
+    def unload(self, model: str):
+        """Выгрузить модель из видеопамяти (при смене модели в настройках)."""
+        self._client.post("/api/chat", json={"model": model, "messages": [], "keep_alive": 0})
+
+    def warmup(self):
+        """Загрузить модель в видеопамять заранее, чтобы первый ответ был быстрым."""
+        self._client.post("/api/chat", json={"model": config.LLM_MODEL, "messages": [], "keep_alive": "30m",
+                                             "options": {"num_ctx": config.LLM_CTX}}).raise_for_status()

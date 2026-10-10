@@ -1,0 +1,163 @@
+// Раздел настроек: строится по значениям и вариантам, которые присылает ядро (событие settings).
+// Каждое изменение сохраняется сразу; модель и голос ядро перезагружает само.
+
+const el = (tag, props = {}, ...children) => {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.filter((c) => c != null));
+  return node;
+};
+
+export class SettingsPanel {
+  constructor(root, { save, onLocal }) {
+    this.root = root;
+    this.save = save;           // (changes) => void — отправить ядру
+    this.onLocal = onLocal;     // (changes) => void — применить в окне (фон, эмоции, губы)
+    this.values = {};
+    this.options = { styles: [], models: [], voices: [] };
+    this.actions = {};          // кнопки узнавания голоса: enroll, forget
+  }
+
+  update(values, options) {
+    this.values = values;
+    if (options) this.options = options;
+    this.render();
+  }
+
+  set(changes) {
+    Object.assign(this.values, changes);
+    this.save(changes);
+    this.onLocal(changes);
+    this.flash();
+  }
+
+  flash() {
+    const note = this.root.querySelector(".saved");
+    if (!note) return;
+    note.classList.add("show");
+    clearTimeout(this.flashTimer);
+    this.flashTimer = setTimeout(() => note.classList.remove("show"), 1400);
+  }
+
+  section(title, ...rows) {
+    return el("section", {}, el("h3", { textContent: title }), ...rows);
+  }
+
+  row(label, control, hint) {
+    return el("div", { className: "row" },
+      el("div", { className: "label" }, el("span", { textContent: label }), hint ? el("small", { textContent: hint }) : null),
+      control);
+  }
+
+  toggle(key) {
+    const input = el("input", { type: "checkbox", checked: !!this.values[key] });
+    input.onchange = () => this.set({ [key]: input.checked });
+    return el("label", { className: "switch" }, input, el("span"));
+  }
+
+  segmented(key, items) {
+    const box = el("div", { className: "segmented" });
+    for (const [value, title] of items) {
+      const b = el("button", { type: "button", textContent: title, className: this.values[key] === value ? "on" : "" });
+      b.onclick = () => {
+        box.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+        this.set({ [key]: value });
+      };
+      box.append(b);
+    }
+    return box;
+  }
+
+  slider(key, { min, max, step, format }) {
+    const out = el("output", { textContent: format(this.values[key]) });
+    const input = el("input", { type: "range", min, max, step, value: this.values[key] });
+    input.oninput = () => (out.textContent = format(+input.value));
+    input.onchange = () => this.set({ [key]: +input.value });
+    return el("div", { className: "slider" }, input, out);
+  }
+
+  cards(key, items, describe) {
+    const box = el("div", { className: "cards" });
+    for (const item of items) {
+      const card = el("button", { type: "button", className: "card" + (this.values[key] === item.id ? " on" : "") },
+        el("b", { textContent: item.title }), el("small", { textContent: describe(item) }));
+      card.onclick = () => {
+        if (this.values[key] === item.id) return;
+        box.querySelectorAll(".card").forEach((x) => x.classList.toggle("on", x === card));
+        this.set({ [key]: item.id });
+      };
+      box.append(card);
+    }
+    return box;
+  }
+
+  voiceSection() {
+    const vs = this.options.voice || { available: false, enrolled: false };
+    const status = !vs.available ? "Недоступно: Спутник запущен без микрофона"
+      : vs.enrolled ? `Образец записан ${vs.date || ""}`.trim() : "Образец голоса ещё не записан";
+    const buttons = el("div", { className: "row buttons" });
+    if (vs.available) {
+      const rec = el("button", { type: "button", className: "btn", textContent: vs.enrolled ? "Записать заново" : "Записать мой голос" });
+      rec.onclick = () => this.actions.enroll?.();
+      buttons.append(rec);
+      if (vs.enrolled) {
+        const del = el("button", { type: "button", className: "btn quiet", textContent: "Удалить образец" });
+        del.onclick = () => { if (confirm("Удалить образец голоса? Спутник перестанет отличать вас от гостей.")) this.actions.forget?.(); };
+        buttons.append(del);
+      }
+    }
+    return this.section("Узнавание голоса",
+      el("p", { className: "hint", textContent: "Спутник отличает ваш голос от чужих. С гостем он говорит вежливо, но не рассказывает о вас, не трогает заметки, напоминания и память — а потом сообщает вам, что спрашивали." }),
+      el("p", { className: "status-line", textContent: status }),
+      buttons,
+      vs.enrolled ? this.row("Узнавать голос", this.toggle("voice_id")) : null,
+    );
+  }
+
+  render() {
+    const v = this.values, o = this.options;
+    const body = el("div", { className: "settings-body" },
+      this.section("Облик",
+        this.cards("skin", [
+          { id: "classic", title: "Золотая сетка", about: "Лицо из золотых точек и линий" },
+          { id: "mask", title: "Синяя маска", about: "Маска из синего пунктира, дорожки как на плате" },
+          { id: "orb", title: "Планета", about: "Шар из звёздной пыли с глазами-огоньками" },
+        ], (x) => x.about),
+      ),
+      this.section("Общение",
+        this.cards("style", o.styles, (s) => s.about),
+        this.row("Эмоции на лице", this.toggle("emotions"), "Спутник выбирает выражение по смыслу ответа"),
+        this.row("Сила выражений", this.segmented("emotion_strength", [["quiet", "Сдержанно"], ["normal", "Обычно"], ["bright", "Ярко"]])),
+      ),
+      this.section("Мозг",
+        this.cards("model", o.models.map((m) => ({ id: m.name, title: m.name, note: m.note, size: m.size_gb })),
+          (m) => [m.size != null ? `${String(m.size).replace(".", ",")} ГБ` : "", m.note].filter(Boolean).join(" · ")),
+        el("p", { className: "hint", textContent: "Модель и голос делят видеопамять видеокарты. Смена модели займёт несколько секунд." }),
+      ),
+      this.section("Голос",
+        this.cards("tts", o.voices, (x) => x.about),
+        this.row("Задержка губ", this.slider("lip_delay", { min: 0, max: 0.4, step: 0.02, format: (x) => `${Math.round(x * 1000)} мс` }),
+          "Если губы опережают звук — больше, отстают — меньше"),
+      ),
+      this.section("Слушание",
+        this.row("Обращение", this.segmented("always_listen", [[false, "По имени"], [true, "Всегда слушать"]])),
+        this.row("Пауза в конце фразы", this.slider("pause_ms", { min: 600, max: 2500, step: 100, format: (x) => `${(x / 1000).toFixed(1).replace(".", ",")} с` }),
+          "Сколько молчать, чтобы Спутник начал отвечать"),
+        this.row("Умная пауза", this.toggle("smart_pause"), "Ждать дольше, если фраза оборвалась на «и…», «мне…», «ээ…»"),
+        this.row("Перебивать голосом", this.segmented("barge", [["off", "Выкл."], ["name", "Имя или «стоп»"], ["any", "Любой речью"]]),
+          "«Спутник, …», «стоп», «хватит» — пока он отвечает. «Любой речью» — для наушников: из динамиков Спутник может принять эхо своего голоса за вас. Esc в окне работает всегда"),
+        this.row("Чувствительность микрофона", this.slider("vad_threshold", { min: 0.3, max: 0.8, step: 0.05, format: (x) => (x <= 0.4 ? "высокая" : x >= 0.65 ? "низкая" : "средняя") }),
+          "Высокая ловит тихую речь, низкая меньше реагирует на шум"),
+      ),
+      this.voiceSection(),
+      this.section("Окно",
+        this.row("Космический фон", this.segmented("sky", [["off", "Выкл."], ["quiet", "Тихий"], ["normal", "Обычный"]])),
+        this.row("Системные строки в журнале", this.toggle("system_log"), "Загрузка, переключения, ошибки"),
+      ),
+    );
+    const head = el("div", { className: "settings-head" },
+      el("span", { textContent: "Настройки" }), el("span", { className: "saved", textContent: "Сохранено" }));
+    const scroll = this.root.querySelector(".settings-body")?.scrollTop || 0;
+    this.root.replaceChildren(head, body);
+    body.scrollTop = scroll;
+  }
+}

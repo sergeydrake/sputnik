@@ -1,0 +1,764 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Спутник — руководство пользователя</title>
+<style>
+  @page { size: A4; margin: 0; }
+  :root {
+    --ink: #1b2233;
+    --muted: #5d6578;
+    --navy: #0f1a33;
+    --navy-2: #1d2d55;
+    --gold: #c9973b;
+    --gold-soft: #f6ecd9;
+    --line: #e4e6ec;
+    --card: #f6f7fa;
+    --ok: #2f7d5b;
+    --warn: #b0543a;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    font-family: "Noto Sans", "DejaVu Sans", sans-serif;
+    color: var(--ink);
+    font-size: 10.5pt;
+    line-height: 1.5;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .page {
+    width: 210mm;
+    height: 297mm;
+    padding: 17mm 18mm 18mm;
+    position: relative;
+    page-break-after: always;
+    overflow: hidden;
+  }
+  .page:last-child { page-break-after: auto; }
+
+  /* ---------- обложка ---------- */
+  .cover {
+    background: radial-gradient(120% 90% at 85% 10%, #2a3f73 0%, var(--navy) 55%, #0a1226 100%);
+    color: #fff;
+    padding: 0;
+  }
+  .cover svg.orbit { position: absolute; right: -40mm; top: -10mm; width: 190mm; opacity: .95; }
+  .cover .inner { position: absolute; left: 20mm; right: 20mm; bottom: 30mm; }
+  .cover .kicker {
+    font-size: 10pt; letter-spacing: .35em; text-transform: uppercase; color: var(--gold);
+  }
+  .cover h1 {
+    font-family: "Noto Serif", "DejaVu Serif", serif;
+    font-size: 60pt; line-height: 1; margin: 6mm 0 5mm; font-weight: 700; letter-spacing: -.01em;
+  }
+  .cover .sub { font-size: 15pt; color: #cdd5ea; max-width: 120mm; line-height: 1.4; }
+  .cover .quote {
+    margin-top: 14mm; padding: 5mm 6mm; border-left: 2px solid var(--gold);
+    font-family: "Noto Serif", serif; font-style: italic; font-size: 12pt; color: #e9ecf5; max-width: 125mm;
+  }
+  .cover .quote span { display: block; font-style: normal; font-family: "Noto Sans", sans-serif;
+    font-size: 9pt; color: var(--gold); margin-top: 2mm; letter-spacing: .08em; }
+  .cover .meta { position: absolute; left: 20mm; right: 20mm; bottom: 12mm; font-size: 9pt; color: #8f9abb;
+    display: flex; justify-content: space-between; border-top: 1px solid rgba(255,255,255,.12); padding-top: 4mm; }
+
+  /* ---------- обычные страницы ---------- */
+  .runner { position: absolute; top: 9mm; left: 18mm; right: 18mm; display: flex; justify-content: space-between;
+    font-size: 8pt; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
+  .runner b { color: var(--gold); font-weight: 600; }
+  .folio { position: absolute; bottom: 7mm; right: 18mm; font-size: 8.5pt; color: var(--muted); }
+
+  h2 {
+    font-family: "Noto Serif", serif; font-size: 22pt; margin: 0 0 2mm; color: var(--navy); line-height: 1.15;
+  }
+  h2 .num { color: var(--gold); font-family: "Noto Sans", sans-serif; font-size: 11pt; display: block;
+    letter-spacing: .3em; margin-bottom: 1.5mm; }
+  .lead { color: var(--muted); font-size: 11pt; margin: 0 0 5.5mm; max-width: 150mm; }
+  h3 { font-size: 12pt; margin: 6mm 0 2mm; color: var(--navy); display: flex; align-items: center; gap: 2.5mm; }
+  h3 .ico { width: 7mm; height: 7mm; border-radius: 2mm; background: var(--navy); color: var(--gold);
+    display: inline-flex; align-items: center; justify-content: center; font-size: 10pt; flex: none; }
+  p { margin: 0 0 3mm; }
+
+  .say {
+    display: inline-block; background: var(--gold-soft); color: #6b4a12; border-radius: 3mm 3mm 3mm 0.8mm;
+    padding: .6mm 2.6mm; margin: 0 1.2mm 1.6mm 0; font-size: 9.6pt; white-space: nowrap;
+  }
+  .reply {
+    display: inline-block; background: var(--navy); color: #e8ecf6; border-radius: 3mm 3mm 0.8mm 3mm;
+    padding: .6mm 2.6mm; margin: 0 1.2mm 1.6mm 0; font-size: 9.6pt;
+  }
+  .says { margin: 1mm 0 2mm; }
+
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .card { background: var(--card); border-radius: 3mm; padding: 4mm 4.5mm; border: 1px solid var(--line);
+    break-inside: avoid; }
+  .card h3 { margin-top: 0; }
+  .card p { font-size: 9.8pt; }
+  .card .note { font-size: 8.8pt; color: var(--muted); margin: 1mm 0 0; }
+
+  .steps { counter-reset: step; list-style: none; padding: 0; margin: 0 0 4mm; }
+  .steps li { counter-increment: step; position: relative; padding: 0 0 2.5mm 11mm; }
+  .steps li::before { content: counter(step); position: absolute; left: 0; top: -.3mm; width: 7mm; height: 7mm;
+    border-radius: 50%; background: var(--navy); color: var(--gold); font-weight: 700; font-size: 9.5pt;
+    display: flex; align-items: center; justify-content: center; }
+
+  code, .cmd { font-family: "Noto Sans Mono", "DejaVu Sans Mono", monospace; font-size: 9pt; }
+  code { background: #eef0f5; padding: .2mm 1.4mm; border-radius: 1mm; }
+  pre.cmd { background: var(--navy); color: #e8ecf6; padding: 4mm 5mm; border-radius: 3mm; margin: 2mm 0 4mm;
+    line-height: 1.6; white-space: pre-wrap; }
+  pre.cmd .c { color: #7f8bab; }
+  pre.cmd .g { color: var(--gold); }
+
+  table { width: 100%; border-collapse: collapse; font-size: 9.2pt; margin: 2mm 0 4mm; }
+  .grid4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3mm; }
+  .grid4 .card { padding: 3mm 3.2mm; }
+  .grid4 .card h3 { font-size: 10.5pt; }
+  .grid4 .card p { font-size: 8.8pt; margin: 0; }
+  th { text-align: left; font-size: 8.3pt; text-transform: uppercase; letter-spacing: .08em; color: var(--muted);
+    border-bottom: 1.5px solid var(--navy); padding: 1.5mm 2mm; font-weight: 600; }
+  td { border-bottom: 1px solid var(--line); padding: 1.5mm 2mm; vertical-align: top; }
+  td:first-child { white-space: nowrap; font-weight: 600; color: var(--navy); }
+
+  .callout { border-left: 3px solid var(--gold); background: #fbf7ef; padding: 3mm 4.5mm; border-radius: 0 2mm 2mm 0;
+    margin: 3mm 0 4mm; font-size: 9.8pt; break-inside: avoid; }
+  .callout.blue { border-color: var(--navy-2); background: #f0f3fa; }
+  .callout b { color: var(--navy); }
+
+  .timeline { display: flex; gap: 0; margin: 3mm 0 5mm; }
+  .timeline .t { flex: 1; padding: 3mm; border-top: 3px solid var(--navy); font-size: 9pt; }
+  .timeline .t:nth-child(2) { border-color: var(--gold); }
+  .timeline .t:nth-child(3) { border-color: #8a93a8; }
+  .timeline .t b { display: block; font-size: 9.8pt; color: var(--navy); margin-bottom: .8mm; }
+
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .cant li, .can li { margin-bottom: 1.6mm; }
+  ul { padding-left: 5mm; margin: 0 0 3mm; }
+  .tag { display: inline-block; font-size: 7.8pt; letter-spacing: .06em; text-transform: uppercase;
+    padding: .3mm 2mm; border-radius: 5mm; background: #e8ecf6; color: var(--navy-2); margin-left: 1.5mm;
+    vertical-align: middle; font-weight: 600; }
+  .tag.net { background: #e6f2ec; color: var(--ok); }
+
+  .shot { width: 128mm; border-radius: 3mm; border: 1px solid var(--line); display: block; margin: 0 auto 4mm; }
+  .shots { display: grid; grid-template-columns: 1fr 1fr; gap: 4mm; }
+  .shots img { width: 100%; border-radius: 3mm; border: 1px solid var(--line); display: block; }
+  .side { display: grid; grid-template-columns: 52mm 1fr; gap: 6mm; align-items: start; }
+  .side img { width: 100%; border-radius: 3mm; border: 1px solid var(--line); display: block; }
+  .toc { margin-top: 4mm; }
+  .toc div { display: flex; align-items: baseline; padding: 1.7mm 0; border-bottom: 1px solid var(--line); font-size: 11pt; }
+  .toc .n { width: 12mm; color: var(--gold); font-weight: 700; }
+  .toc .d { color: var(--muted); font-size: 9.5pt; margin-left: auto; padding-left: 4mm; text-align: right; }
+</style>
+</head>
+<body>
+
+<!-- ===================== ОБЛОЖКА ===================== -->
+<section class="page cover">
+  <svg class="orbit" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <defs>
+      <radialGradient id="planet" cx="38%" cy="35%" r="70%">
+        <stop offset="0%" stop-color="#3f5a9a"/>
+        <stop offset="60%" stop-color="#1b2a52"/>
+        <stop offset="100%" stop-color="#0c1530"/>
+      </radialGradient>
+      <linearGradient id="glow" x1="0" x2="1">
+        <stop offset="0%" stop-color="#c9973b" stop-opacity="0"/>
+        <stop offset="50%" stop-color="#c9973b" stop-opacity=".9"/>
+        <stop offset="100%" stop-color="#c9973b" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <circle cx="200" cy="200" r="78" fill="url(#planet)"/>
+    <circle cx="200" cy="200" r="78" fill="none" stroke="#5a74b5" stroke-opacity=".35"/>
+    <ellipse cx="200" cy="200" rx="170" ry="62" fill="none" stroke="#8fa3d6" stroke-opacity=".25" transform="rotate(-24 200 200)"/>
+    <ellipse cx="200" cy="200" rx="135" ry="135" fill="none" stroke="#8fa3d6" stroke-opacity=".12" stroke-dasharray="2 6"/>
+    <ellipse cx="200" cy="200" rx="190" ry="190" fill="none" stroke="#8fa3d6" stroke-opacity=".08"/>
+    <path d="M 48 262 A 170 62 -24 0 0 352 138" fill="none" stroke="url(#glow)" stroke-width="2" transform="rotate(0 200 200)"/>
+    <!-- спутник -->
+    <g transform="translate(330 120) rotate(-24)">
+      <circle r="7" fill="#e9c27a"/>
+      <circle r="7" fill="none" stroke="#fff" stroke-opacity=".6"/>
+      <line x1="-4" y1="4" x2="-22" y2="20" stroke="#e9c27a" stroke-width="1.4"/>
+      <line x1="-2" y1="6" x2="-12" y2="26" stroke="#e9c27a" stroke-width="1.4"/>
+      <line x1="2" y1="6" x2="2" y2="28" stroke="#e9c27a" stroke-width="1.4"/>
+      <line x1="5" y1="4" x2="16" y2="23" stroke="#e9c27a" stroke-width="1.4"/>
+    </g>
+    <circle cx="70" cy="70" r="1.2" fill="#fff" opacity=".7"/>
+    <circle cx="120" cy="40" r=".8" fill="#fff" opacity=".6"/>
+    <circle cx="300" cy="330" r="1" fill="#fff" opacity=".5"/>
+    <circle cx="360" cy="260" r=".9" fill="#fff" opacity=".6"/>
+    <circle cx="40" cy="180" r=".8" fill="#fff" opacity=".5"/>
+  </svg>
+
+  <div class="inner">
+    <div class="kicker">Руководство пользователя</div>
+    <h1>Спутник</h1>
+    <div class="sub">Личный голосовой ассистент, который живёт на вашем ноутбуке, помнит вас и думает без облачных ИИ.</div>
+    <div class="quote">«Все системы в норме, сэр. Я на связи.»<span>ПЕРВЫЕ СЛОВА ПРИ ЗАПУСКЕ</span></div>
+  </div>
+  <div class="meta"><span>Версия от 10 октября 2026 года</span><span>~/jarvis</span></div>
+</section>
+
+<!-- ===================== СОДЕРЖАНИЕ + ЗНАКОМСТВО ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Знакомство</span></div>
+
+  <h2><span class="num">01</span>Знакомство</h2>
+  <p class="lead">Спутник слушает микрофон, понимает русскую речь и отвечает голосом. У него есть окно
+  с живым лицом, которое двигает губами и меняет выражение. По умолчанию он ведёт себя как безупречный
+  дворецкий: вежливо, коротко, с лёгкой британской иронией и обращением «сэр». Манеру можно сменить в настройках.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3><span class="ico">⌂</span>Всё дома</h3>
+      <p>Распознавание речи, «мозг» и голос работают на вашем ноутбуке. Разговоры не уходят ни в какие облачные сервисы ИИ.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">◎</span>Помнит вас</h3>
+      <p>Запоминает факты о вас и о чём вы говорили. Помнит их и после перезапуска.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">✓</span>Делает дела</h3>
+      <p>Таймеры, напоминания, заметки, громкость, музыка, приложения: всё по голосовой просьбе.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">↗</span>Знает новости</h3>
+      <p>Погода, курсы валют, новости, поиск и чтение страниц. Интернет нужен только этим функциям.</p>
+    </div>
+  </div>
+
+  <h3 style="margin-top:6mm">Содержание</h3>
+  <div class="toc">
+    <div><span class="n">01</span>Знакомство<span class="d">что это и как устроено</span></div>
+    <div><span class="n">02</span>Запуск<span class="d">из меню или из терминала</span></div>
+    <div><span class="n">03</span>Окно Спутника<span class="d">лицо, журнал, кнопки</span></div>
+    <div><span class="n">04</span>Как разговаривать<span class="d">обращение, паузы, перебивание</span></div>
+    <div><span class="n">05</span>Память<span class="d">что помнит и как забыть</span></div>
+    <div><span class="n">06</span>Дела: заметки, таймеры, напоминания<span class="d">организатор</span></div>
+    <div><span class="n">07</span>Компьютер<span class="d">громкость, плеер, приложения</span></div>
+    <div><span class="n">08</span>Интернет<span class="d">погода, курсы, новости, поиск</span></div>
+    <div><span class="n">09</span>Настройки в окне<span class="d">стиль, мозг, голос, слух</span></div>
+    <div><span class="n">10</span>Свой голос и гости<span class="d">узнавание голоса</span></div>
+    <div><span class="n">11</span>Пока не умеет и советы<span class="d">если что-то не так</span></div>
+    <div><span class="n">12</span>Устройство<span class="d">где что лежит</span></div>
+  </div>
+
+  <div class="folio">2</div>
+</section>
+
+<!-- ===================== ЗАПУСК ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Запуск</span></div>
+
+  <h2><span class="num">02</span>Запуск</h2>
+  <p class="lead">Спутник открывается из меню приложений, как обычная программа. Для проверки и
+  особых случаев его можно запустить и в терминале.</p>
+
+  <ol class="steps">
+    <li><b>Откройте меню приложений и выберите «Спутник».</b> Загрузка занимает около 20 секунд: голос,
+    «мозг» (языковая модель) и распознавание речи.</li>
+    <li><b>Спутник здоровается</b>, например: <span class="reply">Все системы в норме, сэр. Я на связи.</span> С этого момента он вас слушает.</li>
+    <li><b>Чтобы выйти, закройте окно.</b> Перед выходом Спутник сохранит текущий разговор в память, это займёт пару секунд.</li>
+  </ol>
+
+<pre class="cmd"><span class="c"># то же окно из терминала; ярлык в меню создаётся один раз второй командой</span>
+<span class="g">cd</span> ~/jarvis && <span class="g">uv run sputnik-app</span>
+<span class="g">uv run sputnik-app --install-shortcut</span></pre>
+
+  <h3>Режимы терминала</h3>
+  <table>
+    <tr><th>Команда</th><th>Что делает</th></tr>
+    <tr><td><code>uv run sputnik</code></td><td>Голосовой режим без окна. Выход — Ctrl+C.</td></tr>
+    <tr><td><code>uv run sputnik --always</code></td><td>Отвечает на любую речь без обращения по имени.</td></tr>
+    <tr><td><code>uv run sputnik --text</code></td><td>Пишете с клавиатуры, отвечает голосом.</td></tr>
+    <tr><td><code>uv run sputnik --text --mute</code></td><td>Обычный текстовый чат без звука.</td></tr>
+  </table>
+
+  <h3>Что видно в терминале и в журнале <code>data/sputnik.log</code></h3>
+  <table>
+    <tr><th>Метка</th><th>Значение</th></tr>
+    <tr><td>Вы</td><td>Что Спутник расслышал и что понял как просьбу (после стрелки).</td></tr>
+    <tr><td>Спутник</td><td>Его ответ, по предложениям. Строка «лицо» — какое выражение он выбрал.</td></tr>
+    <tr><td>инструмент</td><td>Что он сделал на самом деле: поставил таймер, записал заметку, сходил в интернет.</td></tr>
+    <tr><td>фон</td><td>Речь, которую он услышал и пропустил: не к нему, междометие или эхо его же голоса.</td></tr>
+    <tr><td>голос</td><td>Чей голос он узнал: владелец или гость, и насколько голос похож на ваш образец.</td></tr>
+    <tr><td>система</td><td>Служебное: загрузка, «до первого звука 2,3 с», «разговор окончен».</td></tr>
+  </table>
+
+  <div class="callout blue"><b>Нужна служба Ollama.</b> «Мозг» Спутника работает через Ollama, она запускается
+  вместе с системой. Если Спутник отвечает «мой мозг сейчас недоступен», проверьте службу командой
+  <code>systemctl status ollama</code>.</div>
+
+  <div class="folio">3</div>
+</section>
+
+<!-- ===================== ОКНО ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Окно</span></div>
+
+  <h2><span class="num">03</span>Окно Спутника</h2>
+  <p class="lead">В окне видно лицо Спутника, что он сейчас делает и о чём вы говорили. Писать ему можно
+  здесь же, вместо голоса.</p>
+
+  <img class="shot" src="img/window.jpg" alt="Окно Спутника: лицо, журнал разговора, поле ввода">
+
+  <div class="grid">
+    <div class="card">
+      <h3><span class="ico">◉</span>Лицо</h3>
+      <p>Дышит, моргает, следит взглядом. Губы двигаются в такт голосу: на «а» рот открывается, на «о» и «у»
+      округляется, на «и» растягивается. Пока Спутник думает, по лицу проходит светлая полоса.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">☺</span>Эмоции</h3>
+      <p>К каждому ответу Спутник сам выбирает выражение: радость, ирония, удивление, грусть, задумчивость,
+      сочувствие, серьёзность или спокойное лицо.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">●</span>Строка состояния</h3>
+      <p>Слева вверху: «Жду обращения», «Разговор», «Слушаю», «Думаю», «Говорю». Метка «Гость» — сейчас
+      говорит не владелец (см. главу 10).</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">≡</span>Журнал и субтитры</h3>
+      <p>Ответ появляется субтитрами под лицом и в журнале справа. Журнал открывается и прячется кнопкой
+      с полосками, шестерёнка рядом открывает настройки.</p>
+    </div>
+  </div>
+
+  <table style="margin-top:3mm">
+    <tr><th>Кнопка или клавиша</th><th>Что делает</th></tr>
+    <tr><td>Поле «Написать Спутнику…»</td><td>Написать вместо голоса. Достаточно начать печатать — курсор встанет в поле сам.</td></tr>
+    <tr><td>Микрофон</td><td>Временно перестать слушать. Нажмите ещё раз, чтобы включить.</td></tr>
+    <tr><td>Квадрат «стоп», Esc</td><td>Перебить: Спутник сразу замолкает. Кнопка видна, пока он думает или говорит.</td></tr>
+    <tr><td>F11</td><td>Окно во весь экран и обратно.</td></tr>
+  </table>
+
+  <div class="folio">4</div>
+</section>
+
+<!-- ===================== КАК РАЗГОВАРИВАТЬ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Как разговаривать</span></div>
+
+  <h2><span class="num">04</span>Как разговаривать</h2>
+  <p class="lead">Позовите Спутника по имени, а дальше говорите как с человеком: пока идёт разговор,
+  имя повторять не нужно.</p>
+
+  <h3><span class="ico">1</span>Обращение</h3>
+  <p>Имя можно сказать в начале, в конце или в середине фразы. Небольшие ошибки распознавания вроде «Спудник» тоже понимаются.</p>
+  <div class="says">
+    <span class="say">Спутник, сколько времени?</span>
+    <span class="say">Как дела, Спутник?</span>
+    <span class="say">Спутник</span> → <span class="reply">Слушаю вас, сэр.</span>
+  </div>
+
+  <h3><span class="ico">2</span>Разговор</h3>
+  <p>После ответа Спутник продолжает слушать, и можно сразу задать следующий вопрос без имени. Короткие
+  «угу», «ага», «понятно» он пропускает. Но если он сам задал вопрос, примет и короткое «да».</p>
+
+  <div class="timeline">
+    <div class="t"><b>«Спутник, …»</b>начало разговора</div>
+    <div class="t"><b>Вопросы без имени</b>сколько угодно, паузы до 40 секунд</div>
+    <div class="t"><b>Тишина или прощание</b>разговор окончен и закреплён в памяти</div>
+  </div>
+
+  <h3><span class="ico">3</span>Как закончить</h3>
+  <p>Скажите любую из фраз ниже, можно со словами «спасибо», «сэр» или «ладно». Или просто помолчите 40 секунд.</p>
+  <div class="says">
+    <span class="say">Спасибо, всё</span><span class="say">Отбой</span><span class="say">Пока</span>
+    <span class="say">До связи</span><span class="say">Свободен</span><span class="say">Хватит</span>
+    → <span class="reply">Обращайтесь, сэр.</span>
+  </div>
+
+  <h3><span class="ico">4</span>Начать с чистого листа</h3>
+  <p>Скажите <span class="say">Новая тема</span> или <span class="say">Забудь</span>: Спутник начнёт новый разговор
+  без старой переписки. Факты о вас остаются.</p>
+
+  <h3><span class="ico">5</span>Паузы и перебивание</h3>
+  <p>Фраза считается законченной после секунды тишины. Если вы замолчали на «и…», «мне…», «ээ…» или сказали
+  только «Спутник…», он подождёт продолжения. Перебить ответ: Esc или кнопка «стоп» в окне, голосом —
+  <span class="say">Спутник, стоп</span><span class="say">Хватит</span><span class="say">Подожди</span>.</p>
+
+  <div class="callout"><b>Советы, чтобы понимал с первого раза.</b>
+  <ul style="margin:1.5mm 0 0">
+    <li>Пока Спутник говорит через динамики, он слышит вас хуже: голосовое «стоп» срабатывает не всегда, Esc — всегда.</li>
+    <li>Одна фраза длится не больше 20 секунд. Длинную просьбу разбейте на две.</li>
+    <li>В разговоре Спутник слышит и посторонних. Запишите свой голос (глава 10) или скажите «отбой».</li>
+  </ul></div>
+
+  <div class="folio">5</div>
+</section>
+
+<!-- ===================== ПАМЯТЬ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Память</span></div>
+
+  <h2><span class="num">05</span>Память</h2>
+  <p class="lead">Спутник помнит не только последние фразы. Он знает о вас главное и помнит, о чём вы
+  говорили раньше, даже после перезапуска.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3><span class="ico">⋯</span>В разговоре</h3>
+      <p>Последние восемь пар реплик помнит дословно. Более ранние сжимает в краткую сводку, поэтому даже в долгой беседе не теряет нить.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">★</span>Факты о вас</h3>
+      <p>Имя, работа, увлечения, близкие, предпочтения, планы, важные даты. Каждый факт хранится отдельно, устаревшие сведения он сам исправляет.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">≡</span>Журнал разговоров</h3>
+      <p>Сводка каждого разговора с датой. Помнит пять последних разговоров, а пустяковые вроде «сколько времени» не записывает.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">⟳</span>Когда запоминает</h3>
+      <p>Когда разговор заканчивается, Спутник в фоне перечитывает его и обновляет память. Это занимает несколько секунд и ответам не мешает.</p>
+    </div>
+  </div>
+
+  <h3>Попробуйте</h3>
+  <div class="says">
+    <span class="say">Меня зовут Олег, я инженер</span>
+    <span class="say">Запомни, что у меня день рождения пятнадцатого марта</span>
+    <span class="say">Что ты обо мне знаешь?</span>
+    <span class="say">О чём мы говорили вчера?</span>
+    <span class="say">Забудь, что я катаюсь на велосипеде</span>
+    <span class="say">Я продал велосипед, теперь играю в теннис</span>
+  </div>
+
+  <div class="callout"><b>«Запомни», «забудь» и поправки срабатывают сразу.</b> Если Спутник что-то помнит
+  неправильно, просто поправьте его: «нет, меня зовут…». Остальное из разговора — сводку и новые факты — он
+  разбирает после прощания, 40 секунд тишины или закрытия окна. Если программа закроется аварийно,
+  недописанные разговоры разберутся при следующем запуске. Каждый факт Спутник сверяет с вашими словами
+  и не записывает того, чего вы не говорили. Разговоры с гостями в память не попадают.</div>
+
+  <div class="callout blue"><b>Где хранится.</b> Вся память, заметки и напоминания лежат в одном файле
+  <code>~/jarvis/data/memory.db</code> на вашем ноутбуке. Сделайте его копию, и Спутник ничего не забудет.
+  Удалите файл, и он начнёт знакомство заново.</div>
+
+  <div class="folio">6</div>
+</section>
+
+<!-- ===================== ДЕЛА ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Дела</span></div>
+
+  <h2><span class="num">06</span>Заметки, таймеры, напоминания</h2>
+  <p class="lead">Просите своими словами: Спутник сам решает, что сделать, и сразу говорит, что получилось.</p>
+
+  <h3><span class="ico">✎</span>Заметки</h3>
+  <p>Мысли, идеи, важные дела: всё, что хочется не забыть.</p>
+  <div class="says">
+    <span class="say">Запиши в заметки: купить термопасту до пятницы</span>
+    <span class="say">Запиши мысль: …</span>
+    <span class="say">Что у меня в заметках?</span>
+    <span class="say">Удали заметку про термопасту, я уже купил</span>
+  </div>
+  <div class="callout blue"><b>Заметки можно открыть и прочитать.</b> Каждая заметка с датой и временем
+  дублируется в файл <code>~/Документы/Заметки Спутника.md</code>, он обновляется сам. Править файл руками
+  бесполезно: главная копия хранится в памяти Спутника.</div>
+
+  <h3><span class="ico">◷</span>Таймеры</h3>
+  <div class="says">
+    <span class="say">Поставь таймер на пять минут</span>
+    <span class="say">Таймер на полторы минуты для чая</span>
+    <span class="say">Сколько осталось?</span>
+    <span class="say">Отмени таймер</span>
+  </div>
+  <p>Когда время выходит, звучит сигнал будильника, а потом голос: <span class="reply">Сэр, время вышло: таймер на пять минут.</span></p>
+
+  <h3><span class="ico">⏰</span>Напоминания</h3>
+  <div class="says">
+    <span class="say">Напомни в семь вечера позвонить маме</span>
+    <span class="say">Напомни через час проверить духовку</span>
+    <span class="say">Напомни завтра в девять про встречу</span>
+    <span class="say">Какие у меня напоминания?</span>
+  </div>
+  <p>В назначенное время: сигнал и <span class="reply">Сэр, напоминаю: позвонить маме.</span> После этого 40 секунд можно отвечать без имени,
+  например попросить напомнить ещё раз через десять минут.</p>
+
+  <div class="callout"><b>Напоминания не теряются.</b> Они хранятся в памяти и переживают перезапуск. Если в нужный момент
+  Спутник был выключен, он скажет при следующем запуске: <i>«Сэр, пока меня не было, подошло время…»</i>.
+  Если время уже прошло (например, «в семь утра», а сейчас девять), напоминание переносится на завтра.</div>
+
+  <div class="callout blue"><b>Заметка и напоминание — разные вещи.</b> Заметка сама ни о чём не напомнит. Если дело
+  нужно сделать к сроку, попросите <i>напомнить</i>.</div>
+
+  <div class="folio">7</div>
+</section>
+
+<!-- ===================== КОМПЬЮТЕР ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Компьютер</span></div>
+
+  <h2><span class="num">07</span>Компьютер</h2>
+  <p class="lead">Спутник управляет звуком, плеером и приложениями ноутбука.</p>
+
+  <h3><span class="ico">♪</span>Громкость</h3>
+  <div class="says">
+    <span class="say">Какая громкость?</span>
+    <span class="say">Сделай погромче</span>
+    <span class="say">Тише на двадцать</span>
+    <span class="say">Громкость на тридцать процентов</span>
+    <span class="say">Выключи звук</span>
+    <span class="say">Включи звук</span>
+  </div>
+  <p>Шаг «погромче» и «потише» равен десяти процентам, можно назвать свой. Больше ста процентов громкость не поднимается.</p>
+
+  <h3><span class="ico">▶</span>Музыка и видео</h3>
+  <div class="says">
+    <span class="say">Пауза</span>
+    <span class="say">Продолжи</span>
+    <span class="say">Следующий трек</span>
+    <span class="say">Предыдущий</span>
+    <span class="say">Что сейчас играет?</span>
+  </div>
+  <p>Работает с любым уже открытым плеером: музыкой или видео во вкладке браузера, «Видео», Rhythmbox, VLC и другими.
+  Если играет несколько, команда уходит тому, что играет сейчас.</p>
+  <div class="callout"><b>Включить конкретную песню или открыть музыкальный сервис Спутник пока не может.</b>
+  Запустите музыку сами, а дальше управляйте голосом.</div>
+
+  <h3><span class="ico">⊞</span>Приложения</h3>
+  <div class="says">
+    <span class="say">Открой калькулятор</span>
+    <span class="say">Открой терминал</span>
+    <span class="say">Запусти Телеграм</span>
+    <span class="say">Открой настройки</span>
+    <span class="say">Открой файлы</span>
+  </div>
+  <p>Спутник ищет среди установленных программ по русскому и английскому названию. Если не нашёл, назовёт похожие варианты.
+  Запускает только установленные приложения, произвольные команды не выполняет.</p>
+
+  <h3><span class="ico">◴</span>Время и дата</h3>
+  <div class="says">
+    <span class="say">Который час?</span>
+    <span class="say">Какое сегодня число?</span>
+    <span class="say">Какой сегодня день недели?</span>
+  </div>
+  <p>Время и дату Спутник берёт из системных часов, поэтому они всегда точные.</p>
+
+  <div class="folio">8</div>
+</section>
+
+<!-- ===================== ИНТЕРНЕТ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Интернет</span></div>
+
+  <h2><span class="num">08</span>Интернет</h2>
+  <p class="lead">Свежие данные Спутник не выдумывает, а находит. Пока ищет, говорит
+  <span class="reply">Секунду, сэр.</span> Ответ обычно готов через 2–10 секунд.</p>
+
+  <div class="grid">
+    <div class="card">
+      <h3><span class="ico">☁</span>Погода <span class="tag net">Open-Meteo</span></h3>
+      <div class="says"><span class="say">Какая погода?</span><span class="say">Что с погодой завтра?</span><span class="say">Погода в Казани на выходные</span></div>
+      <p class="note">Сейчас и прогноз до семи дней: температура, осадки, ветер. Город спросит один раз и запомнит.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">₽</span>Курсы валют <span class="tag net">ЦБ РФ</span></h3>
+      <div class="says"><span class="say">Какой курс доллара?</span><span class="say">Почём евро и юань?</span></div>
+      <p class="note">Официальные курсы Центробанка на сегодня.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">✦</span>Новости <span class="tag net">ТАСС · РИА</span></h3>
+      <div class="says"><span class="say">Что нового?</span><span class="say">Новости про космос</span></div>
+      <p class="note">Свежие заголовки с кратким содержанием. Можно назвать тему.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">⌕</span>Поиск <span class="tag net">DuckDuckGo</span></h3>
+      <div class="says"><span class="say">Кто сейчас генсек ООН?</span><span class="say">Найди, когда выходит…</span></div>
+      <p class="note">Про текущие события, цены и новинки Спутник сначала ищет и отвечает только тем, что нашёл.</p>
+    </div>
+  </div>
+
+  <h3><span class="ico">❐</span>Чтение страниц и репозиториев</h3>
+  <p>Назовите адрес, и Спутник прочитает страницу и ответит на вопрос по ней. Для репозиториев GitHub он читает их описание (README).</p>
+  <div class="says">
+    <span class="say">Прочитай репозиторий github.com/FunAudioLLM/CosyVoice, что это?</span>
+    <span class="say">Что пишут на этой странице про цены?</span>
+  </div>
+  <p>Длинную страницу он читает кусками и из каждого выбирает нужное. Если страница очень большая, прочитает только начало и предупредит об этом.
+  Адреса сайтов вслух не произносит, а называет источник словами: «по данным Гисметео».</p>
+
+  <div class="callout blue"><b>Что уходит в интернет.</b> Только запросы к сервисам погоды, курсов, новостей, поиска и
+  к страницам, которые вы попросили прочитать. Разговоры, память и заметки остаются на ноутбуке, а «думает» Спутник
+  всегда локально.</div>
+
+  <div class="folio">9</div>
+</section>
+
+<!-- ===================== НАСТРОЙКИ В ОКНЕ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Настройки в окне</span></div>
+
+  <h2><span class="num">09</span>Настройки в окне</h2>
+  <p class="lead">Шестерёнка справа вверху открывает настройки. Изменения действуют сразу и сохраняются:
+  при следующем запуске, в том числе в терминале, всё будет так же.</p>
+
+  <div class="side">
+    <img src="img/settings-1.jpg" alt="Настройки: стиль общения и эмоции">
+    <div>
+      <h3 style="margin-top:0"><span class="ico">✦</span>Стиль общения</h3>
+      <table>
+        <tr><th>Стиль</th><th>Как говорит</th></tr>
+        <tr><td>Дворецкий</td><td>На «вы» и «сэр», невозмутимо, с тонкой британской иронией. Стиль по умолчанию.</td></tr>
+        <tr><td>Друг</td><td>На «ты», тепло и по-простому, как старый приятель.</td></tr>
+        <tr><td>Деловой</td><td>На «вы», коротко и по делу, без шуток.</td></tr>
+        <tr><td>Остряк</td><td>На «ты», с шутками и добрыми подколками, но по делу точно.</td></tr>
+      </table>
+      <p>Вместе со стилем меняются и готовые фразы: приветствие, прощание, напоминания.</p>
+
+      <h3><span class="ico">☺</span>Эмоции</h3>
+      <p>Выражения можно выключить или выбрать их силу: сдержанно, обычно, ярко.</p>
+    </div>
+  </div>
+
+  <p style="margin-top:4mm"><b>Мозг</b> — модель из установленных в Ollama, рекомендуется <code>sputnik-tlite</code>; если
+  выбранная не загрузится, Спутник вернёт прежнюю. <b>Голос</b> — клон (голос Спутника) или Piper, попроще и быстрее.</p>
+
+  <table>
+    <tr><th>Настройка</th><th>Что меняет</th></tr>
+    <tr><td>Обращение</td><td>«По имени» — как обычно; «Всегда слушать» — отвечает на любую речь без имени.</td></tr>
+    <tr><td>Пауза в конце фразы</td><td>Сколько молчать, чтобы Спутник начал отвечать. По умолчанию 1 секунда.</td></tr>
+    <tr><td>Умная пауза</td><td>Ждать дольше, если фраза оборвалась на «и…», «мне…», «ээ…».</td></tr>
+    <tr><td>Перебивать голосом</td><td>«Имя или «стоп»» — по умолчанию; «Любой речью» — только в наушниках, иначе Спутник может принять эхо своего голоса за вас; «Выкл.».</td></tr>
+    <tr><td>Чувствительность</td><td>Высокая ловит тихую речь, низкая меньше реагирует на шум.</td></tr>
+    <tr><td>Окно</td><td>Космический фон, задержка губ относительно звука, служебные строки в журнале.</td></tr>
+    <tr><td>Облик</td><td>«Золотая сетка», «Синяя маска» или «Планета» — меняется сразу, без перезапуска.</td></tr>
+  </table>
+
+  <div class="folio">10</div>
+</section>
+
+<!-- ===================== ГОЛОС И ГОСТИ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Свой голос и гости</span></div>
+
+  <h2><span class="num">10</span>Свой голос и гости</h2>
+  <p class="lead">Спутник может отличать ваш голос от чужих. С гостем он вежлив, но не рассказывает о вас
+  и не трогает ваши дела, а потом сообщает вам, что спрашивали.</p>
+
+  <div class="side">
+    <img src="img/settings-2.jpg" alt="Настройки: узнавание голоса">
+    <div>
+      <h3 style="margin-top:0"><span class="ico">✎</span>Как записать голос</h3>
+      <ol class="steps">
+        <li>Откройте настройки, раздел «Узнавание голоса», и нажмите <b>«Записать мой голос»</b>.</li>
+        <li>На экране по очереди появятся пять фраз. Прочитайте каждую вслух обычным голосом, с того места,
+        где вы обычно сидите.</li>
+        <li>Если фраза не расслышана целиком, Спутник попросит повторить.</li>
+        <li>В конце он покажет, насколько ваши фразы похожи друг на друга, и подберёт порог узнавания под ваш голос.</li>
+      </ol>
+      <p>Образец хранится в файле <code>data/voiceprint.npy</code> на ноутбуке. Записать заново или удалить его
+      можно там же, в настройках. Без образца Спутник считает владельцем любого собеседника, как раньше.</p>
+    </div>
+  </div>
+
+  <h3><span class="ico">◎</span>Что меняется, когда говорит гость</h3>
+  <div class="grid">
+    <div class="card">
+      <h3><span class="ico">✓</span>Можно</h3>
+      <p>Погода, поиск, новости, курсы валют, таймер, громкость и плеер, обычный разговор.</p>
+    </div>
+    <div class="card">
+      <h3><span class="ico">✕</span>Нельзя</h3>
+      <p>Узнать что-то о вас, читать и менять заметки, напоминания и память, запускать программы.
+      Разговор с гостем в память не записывается.</p>
+    </div>
+  </div>
+  <p style="margin-top:3mm">В окне появляется уведомление и метка «Гость · это я». Если Спутник не узнал вас,
+  нажмите на неё: до конца разговора он будет считать вас владельцем. Голосом так нельзя — иначе гость мог бы
+  сказать то же самое. Когда снова заговорите вы, Спутник сначала скажет:</p>
+  <div class="says"><span class="reply">Кстати, сэр: пока вы молчали, со мной говорил другой человек. Спрашивал: «какая погода завтра».</span></div>
+
+  <div class="callout blue"><b>Как он решает.</b> Каждую фразу Спутник сравнивает с образцом и пишет в журнал,
+  насколько она похожа: <code>голос: владелец (0.84)</code>. Фразы короче секунды с небольшим, вроде «да» или
+  «стоп», и спорные случаи он относит к тому, с кем уже идёт разговор. Если он путает вас с гостем, запишите образец
+  заново там, где обычно с ним говорите.</div>
+
+  <div class="folio">11</div>
+</section>
+
+<!-- ===================== ОГРАНИЧЕНИЯ И СОВЕТЫ ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Советы</span></div>
+
+  <h2><span class="num">11</span>Пока не умеет и советы</h2>
+  <p class="lead">Спутник быстро учится новому, но кое-чего пока не умеет. Если попросить о таком, он честно
+  скажет, что этому его ещё учат, и не будет делать вид, что справился.</p>
+
+  <div class="grid">
+    <div class="card"><h3><span class="ico">✕</span>Надёжно слышать вас, пока говорит</h3>
+      <p>Через динамики ноутбука голосовое «стоп» срабатывает не всегда. Перебивайте клавишей Esc или кнопкой «стоп».</p></div>
+    <div class="card"><h3><span class="ico">✕</span>Включать музыку</h3>
+      <p>Конкретную песню или музыкальный сервис он не включит, только управляет уже открытым плеером.</p></div>
+    <div class="card"><h3><span class="ico">✕</span>Писать другим</h3>
+      <p>Отправлять сообщения и письма пока не умеет.</p></div>
+    <div class="card"><h3><span class="ico">✕</span>Умный дом</h3>
+      <p>Управляет только ноутбуком: другие устройства ему пока недоступны.</p></div>
+  </div>
+  <p style="font-size:9.5pt;color:var(--muted);margin-top:3mm">Страницы, которые собираются скриптами в браузере, он
+  читает плохо: текста на них почти нет.</p>
+
+  <h3 style="margin-top:7mm">Если что-то не так</h3>
+  <table>
+    <tr><th>Что происходит</th><th>Что сделать</th></tr>
+    <tr><td>Не откликается на имя</td><td>Скажите «Спутник» чётче, отдельным словом. В строке «фон» в терминале видно, что он расслышал.</td></tr>
+    <tr><td>Отвечает не вам</td><td>Пока идёт разговор, он слышит и посторонних. Запишите свой голос (глава 10) или скажите «отбой».</td></tr>
+    <tr><td>Отвечает раньше времени</td><td>Вы сделали паузу посреди фразы. Увеличьте «Паузу в конце фразы» в настройках.</td></tr>
+    <tr><td>Обрывает сам себя</td><td>Он принял эхо своего голоса за вас. Оставьте «Перебивать голосом: Имя или «стоп»» или выключите перебивание.</td></tr>
+    <tr><td>Долго молчит</td><td>Первый ответ после запуска медленнее обычного. Ответы из интернета занимают 2–10 секунд, и об этом он предупреждает словами «Секунду, сэр».</td></tr>
+    <tr><td>Не помнит сказанное</td><td>Попросите явно: «запомни, что…». Остальное попадает в память после конца разговора.</td></tr>
+    <tr><td>Говорит другим голосом</td><td>Голосу не хватило видеопамяти, и Спутник переключился на запасной голос Piper. Закройте программы, которые грузят видеокарту (игры, другие нейросети), и перезапустите.</td></tr>
+    <tr><td>«Мозг сейчас недоступен»</td><td>Не отвечает служба Ollama. Проверьте её командой <code>systemctl status ollama</code>.</td></tr>
+  </table>
+
+  <div class="folio">12</div>
+</section>
+
+<!-- ===================== НАСТРОЙКИ И УСТРОЙСТВО ===================== -->
+<section class="page">
+  <div class="runner"><span><b>Спутник</b> · руководство</span><span>Настройки</span></div>
+
+  <h2><span class="num">12</span>Устройство</h2>
+  <p class="lead">Основное меняется в окне (глава 9). Остальные параметры собраны в <code>sputnik/config.py</code>,
+  любой можно поменять на один запуск переменной окружения.</p>
+
+<pre class="cmd"><span class="c"># например: разговор длится до минуты тишины</span>
+<span class="g">SPUTNIK_DIALOG_S</span>=60 uv run sputnik-app</pre>
+
+  <table>
+    <tr><th>Переменная</th><th>По умолчанию</th><th>Что меняет</th></tr>
+    <tr><td>SPUTNIK_DIALOG_S</td><td>40</td><td>Сколько секунд тишины до конца разговора.</td></tr>
+    <tr><td>SPUTNIK_SILENCE_EXTRA_MS</td><td>2200</td><td>Сколько ждать, если фраза оборвалась на полуслове.</td></tr>
+    <tr><td>SPUTNIK_HISTORY_TURNS</td><td>8</td><td>Сколько последних пар реплик помнит дословно.</td></tr>
+    <tr><td>SPUTNIK_MEMORY_EPISODES</td><td>5</td><td>Сколько прошлых разговоров держит в голове.</td></tr>
+    <tr><td>SPUTNIK_NOTES_FILE</td><td>~/Документы/Заметки Спутника.md</td><td>Куда дублировать заметки.</td></tr>
+  </table>
+
+  <h3>Где что лежит</h3>
+  <table>
+    <tr><th>Файл</th><th>Что в нём</th></tr>
+    <tr><td>data/memory.db</td><td>Память, разговоры, заметки, таймеры и напоминания. Сделайте копию — и ничего не потеряется.</td></tr>
+    <tr><td>data/settings.json</td><td>Настройки из окна.</td></tr>
+    <tr><td>data/voiceprint.npy</td><td>Образец вашего голоса для узнавания.</td></tr>
+    <tr><td>data/sputnik.log</td><td>Журнал работы окна.</td></tr>
+    <tr><td>~/Документы/Заметки Спутника.md</td><td>Заметки для чтения, обновляются автоматически.</td></tr>
+    <tr><td>voices/jarvis.wav, models/</td><td>Образец голоса Спутника, модель CosyVoice 3, настройка «мозга» для Ollama.</td></tr>
+  </table>
+
+  <h3>Из чего сделан Спутник</h3>
+  <div class="grid4">
+    <div class="card"><h3><span class="ico">◉</span>Слух</h3>
+      <p>Silero VAD замечает речь, GigaAM v3 от Сбера переводит её в текст, CAM++ узнаёт ваш голос.</p></div>
+    <div class="card"><h3><span class="ico">✶</span>Мозг</h3>
+      <p>Языковая модель T-lite-it-2.1 от Т-Банка в Ollama. Она же решает, когда поставить таймер или сходить в интернет.</p></div>
+    <div class="card"><h3><span class="ico">♫</span>Голос</h3>
+      <p>CosyVoice 3, клон по образцу голоса Джарвиса из «Железного человека». Работает на видеокарте.</p></div>
+    <div class="card"><h3><span class="ico">⌂</span>Локально</h3>
+      <p>Облачные ИИ не используются. Интернет нужен только для погоды, курсов, новостей и поиска.</p></div>
+  </div>
+
+  <div class="folio">13</div>
+</section>
+
+</body>
+</html>

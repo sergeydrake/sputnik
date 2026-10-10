@@ -1,0 +1,52 @@
+[project]
+name = "sputnik"
+version = "0.1.0"
+description = "Локальный голосовой ассистент Спутник: GigaAM + Ollama + CosyVoice 3"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=1.26",
+    "httpx>=0.27",
+    "onnx-asr[cpu,hub]>=0.6",
+    "silero-vad>=5.1",
+    "torch>=2.7",
+    "torchaudio>=2.7",
+    "omegaconf>=2.3",
+    "piper-tts>=1.3",
+    "huggingface-hub>=0.34",
+    "num2words>=0.5.14",
+    "soundfile>=0.14.0",
+    "av>=19.0.1",
+    "hyperpyyaml>=1.2.3",
+    "openai-whisper>=20250625",
+    "inflect>=7.5.0",
+    "conformer>=0.3.2",
+    "diffusers>=0.41.0",
+    "x-transformers>=2.31.7",
+    "librosa>=1.0.0",
+    "transformers>=5.19.0",
+    "pyside6>=6.12.0",
+]
+
+[project.scripts]
+sputnik = "sputnik.main:main"
+sputnik-app = "sputnik.ui.app:main"
+sputnik-voice = "sputnik.voiceprep:main"
+
+# RTX 5070 (Blackwell) требует сборок PyTorch с CUDA 12.8+
+[tool.uv.sources]
+torch = { index = "pytorch-cu128" }
+torchaudio = { index = "pytorch-cu128" }
+
+[[tool.uv.index]]
+name = "pytorch-cu128"
+url = "https://download.pytorch.org/whl/cu128"
+explicit = true
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.uv]
+# openai-whisper (нужен CosyVoice для токенизатора) собирается из исходников и требует pkg_resources,
+# который убрали из setuptools 81.
+build-constraint-dependencies = ["setuptools<81"]

@@ -1,0 +1,142 @@
+"""Звук через утилиты PipeWire (pw-record / pw-play): без PortAudio и без sudo."""
+
+import ctypes
+import queue
+import signal
+import subprocess
+import threading
+import time
+from pathlib import Path
+
+import numpy as np
+
+EC_CONF = Path(__file__).resolve().parent / "audio_conf" / "echo-cancel.conf"
+EC_SOURCE, EC_SINK = "sputnik_ec_source", "sputnik_ec_sink"
+
+
+def _die_with_parent():
+    """Дочерний процесс получит SIGTERM, если Спутник завершится (даже аварийно)."""
+    ctypes.CDLL("libc.so.6").prctl(1, signal.SIGTERM)  # PR_SET_PDEATHSIG
+
+
+def _node_exists(name: str) -> bool:
+    out = subprocess.run(["pw-cli", "ls", "Node"], capture_output=True, text=True, timeout=5).stdout
+    return f'node.name = "{name}"' in out
+
+
+class EchoCancel:
+    """Подавление эха PipeWire (WebRTC) на время работы Спутника: отдельный процесс pipewire -c
+    audio_conf/echo-cancel.conf. Спутник играет в EC_SINK и слушает EC_SOURCE, поэтому свой голос
+    в микрофоне почти не слышит и его можно перебивать. Системные устройства по умолчанию не меняются."""
+
+    def __init__(self):
+        self._proc: subprocess.Popen | None = None
+        self.active = False
+
+    def start(self, wait_s: float = 5.0) -> bool:
+        if _node_exists(EC_SOURCE):  # остался от предыдущего запуска или запущен вручную
+            self.active = True
+            return True
+        self._proc = subprocess.Popen(["pipewire", "-c", str(EC_CONF)], stdout=subprocess.DEVNULL,
+                                      stderr=subprocess.DEVNULL, preexec_fn=_die_with_parent)
+        deadline = time.monotonic() + wait_s
+        while time.monotonic() < deadline:
+            if self._proc.poll() is not None:
+                break
+            if _node_exists(EC_SOURCE) and _node_exists(EC_SINK):
+                self.active = True
+                return True
+            time.sleep(0.2)
+        self.stop()
+        return False
+
+    def stop(self):
+        if self._proc and self._proc.poll() is None:
+            self._proc.terminate()
+        self._proc, self.active = None, False
+
+
+class Microphone:
+    """Непрерывно читает микрофон в фоновом потоке: моно, `rate` Гц, блоками по `chunk` сэмплов."""
+
+    def __init__(self, rate: int = 16000, chunk: int = 512, target: str | None = None):
+        self.rate = rate
+        self.chunk = chunk
+        self._queue: queue.Queue[np.ndarray | None] = queue.Queue()
+        self._proc = subprocess.Popen(
+            ["pw-record", "--rate", str(rate), "--channels", "1", "--format", "s16"]
+            + (["--target", target] if target else []) + ["-"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+        )
+        threading.Thread(target=self._reader, daemon=True).start()
+
+    def _reader(self):
+        nbytes = self.chunk * 2
+        while True:
+            buf = self._proc.stdout.read(nbytes)
+            if len(buf) < nbytes:
+                self._queue.put(None)
+                return
+            self._queue.put(np.frombuffer(buf, dtype=np.int16).astype(np.float32) / 32768.0)
+
+    def read(self) -> np.ndarray:
+        """Следующий блок как float32 в диапазоне [-1, 1]."""
+        chunk = self._queue.get()
+        if chunk is None:
+            raise RuntimeError("pw-record завершился — проверьте микрофон")
+        return chunk
+
+    def clear(self):
+        """Выбросить всё, что накопилось (например, эхо собственного ответа)."""
+        while True:
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                return
+
+    def close(self):
+        self._proc.terminate()
+
+
+class Speaker:
+    """Проигрывает float32-аудио. Воспроизведение можно прервать из другого потока."""
+
+    def __init__(self, target: str | None = None):
+        self._proc: subprocess.Popen | None = None
+        self._lock = threading.Lock()
+        self._target = target
+        self.stopped = False
+
+    def play(self, audio: np.ndarray, rate: int):
+        pcm = (np.clip(audio, -1.0, 1.0) * 32767).astype(np.int16).tobytes()
+        with self._lock:
+            if self.stopped:
+                return
+            self._proc = subprocess.Popen(
+                ["pw-play", "--rate", str(rate), "--channels", "1", "--format", "s16"]
+                + (["--target", self._target] if self._target else []) + ["-"],
+                stdin=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            )
+        try:
+            self._proc.stdin.write(pcm)
+            self._proc.stdin.close()
+        except BrokenPipeError:
+            pass
+        self._proc.wait()
+
+    def cut(self):
+        """Оборвать то, что играет сейчас; следующие фразы играть можно."""
+        with self._lock:
+            if self._proc and self._proc.poll() is None:
+                self._proc.kill()
+
+    def stop(self):
+        with self._lock:
+            self.stopped = True
+            if self._proc and self._proc.poll() is None:
+                self._proc.kill()
+
+    def reset(self):
+        self.stopped = False

@@ -1,0 +1,698 @@
+"""Спутник: микрофон → GigaAM → Ollama → CosyVoice 3 → динамик."""
+
+import argparse
+import os
+import queue
+import re
+import subprocess
+import sys
+import threading
+import time
+from difflib import SequenceMatcher
+
+from . import config, skills
+from .wake import find_request, looks_unfinished
+
+
+LOG_HOOKS: list = []  # окно приложения подписывается на системные сообщения
+
+
+def log(who: str, text: str):
+    print(f"[{time.strftime('%H:%M:%S')}] {who}: {text}", flush=True)
+    for hook in LOG_HOOKS:
+        hook(who, text)
+
+
+_PUNCT = re.compile(r"[^\w\s-]+")
+
+
+def _norm(text: str) -> str:
+    return " ".join(_PUNCT.sub(" ", text.lower().replace("ё", "е")).split())
+
+
+_POLITE = {"спасибо", "сэр", "ладно", "ну", "всего", "доброго", config.WAKE_WORD}
+
+
+def is_goodbye(text: str) -> bool:
+    """«Спасибо, всё», «Отбой, сэр», «Пока!» — да; «Пока не надо» — нет."""
+    words = _norm(text).split()
+    while words and words[0] in _POLITE:
+        words.pop(0)
+    while words and words[-1] in _POLITE:
+        words.pop()
+    return " ".join(words) in config.DIALOG_END
+
+
+def is_reset(text: str) -> bool:
+    """Начать разговор заново. Только точные фразы: «забудь, что я…» — это уже про долговременную память."""
+    return _norm(text) in config.DIALOG_RESET
+
+
+def is_stop(text: str) -> bool:
+    """«Стоп», «хватит», «подожди, Спутник» — перебили, чтобы Спутник замолчал. Короткая фраза со
+    стоп-словом тоже считается: имя в ней распознаётся с ошибками («Фотник, стоп»)."""
+    words = [w for w in _norm(text).split() if w not in _POLITE]
+    return " ".join(words) in config.STOP_PHRASES or (len(words) <= 3 and bool(set(words) & config.STOP_WORDS))
+
+
+def is_filler(text: str) -> bool:
+    return _norm(text) in config.FILLERS
+
+
+def _free_gpu():
+    """Отдать видеопамять выгруженного голоса, прежде чем грузить новый."""
+    import gc
+
+    gc.collect()
+    try:
+        import torch
+
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+    except ImportError:
+        pass
+
+
+class NoUI:
+    """Без окна события никуда не идут."""
+
+    def emit(self, kind: str, **data):
+        pass
+
+
+class Assistant:
+    def __init__(self, speak: bool = True, ui=None):
+        from .llm import Brain
+        from .memory import Memory
+
+        self.ui = ui or NoUI()
+        self.muted = False  # кнопка микрофона в окне: фразы не распознаются
+        self.memory = Memory()
+        self.brain = Brain(self.memory)
+        self.guest_brain = Brain(self.memory, guest=True)  # чужой голос: без памяти о владельце
+        if ui:
+            self.brain.on_emotion = self.guest_brain.on_emotion = self._show_emotion
+        self.voiceid = None  # узнавание голоса владельца — загружается вместе с микрофоном
+        self.speaker_who = "owner"  # с кем сейчас разговор: owner | guest
+        self.owner_confirmed = False  # владелец нажал на метку «Гость» в окне — до конца разговора это он
+        self.guest_heard: list[str] = []  # что спрашивал гость — расскажем владельцу
+        self._enroll = threading.Event()  # из окна попросили записать образец голоса
+        self._enroll_cancel = threading.Event()
+        # Реплика из окна и реплика голосом обрабатываются по очереди.
+        self._turn_lock = threading.Lock()
+        self.voice = self.speaker = None
+        from .audio import EchoCancel
+
+        self.echo = EchoCancel()  # запускается вместе с голосом
+        # Говорить может и ответ, и сработавшее напоминание из фонового потока — по очереди.
+        self._speak_lock = threading.RLock()
+        self._spoke_until = 0.0  # когда Спутник последний раз закончил говорить (time.monotonic)
+        self._interrupted = threading.Event()  # пользователь перебил: замолчать и не дописывать ответ
+        self._speaking = False  # прямо сейчас играет звук
+        self._turn_text, self._turn_played = "", False  # текущий запрос и успел ли Спутник что-то сказать
+        self._spoken: list[tuple[float, str]] = []  # что Спутник говорил недавно — чтобы узнать своё эхо
+        self.dialog_until = 0.0  # до какого момента идёт разговор; 0 — разговора нет
+        self.always_listen = False  # реагировать на любую речь, без обращения по имени
+        if speak:
+            from .audio import Speaker
+            from .tts import Voice
+
+            log("система", f"загружаю голос ({config.TTS_ENGINE})…")
+            try:
+                self.voice = Voice()
+            except Exception as e:
+                if config.TTS_ENGINE == "piper":
+                    raise
+                log("система", f"голос {config.TTS_ENGINE} не загрузился ({e}) — переключаюсь на piper")
+                config.TTS_ENGINE = "piper"
+                self.voice = Voice()
+            from .audio import EC_SINK
+
+            if self.echo.start():
+                log("система", "подавление эха включено — Спутника можно перебивать голосом")
+            else:
+                log("система", "подавление эха не запустилось — перебивать можно кнопкой или Esc")
+            self.speaker = Speaker(target=EC_SINK if self.echo.active else None)
+        log("система", f"загружаю {config.LLM_MODEL} в видеопамять…")
+        self.brain.warmup()
+        threading.Thread(target=self._reminder_loop, daemon=True).start()
+
+    def _show_emotion(self, emotion: str):
+        log("лицо", emotion)
+        self.ui.emit("emotion", emotion=emotion)
+
+    def is_echo(self, heard: str) -> bool:
+        """Услышанное — это эхо собственных слов Спутника (подавление эха пропускает начало фраз)
+        или шум без слов. Сравниваем слова с тем, что он говорил последние 20 секунд."""
+        words = [w for w in _norm(heard).split() if len(w) > 1]
+        if not words:
+            return True
+        said = {w for _, text in self._spoken for w in _norm(text).split()}
+
+        def known(w: str) -> bool:  # то же слово или почти то же (распознавание эха неточное)
+            return w in said or any(len(w) >= 4 and abs(len(w) - len(s)) <= 2 and
+                                    SequenceMatcher(None, w, s).ratio() >= 0.8 for s in said)
+
+        hits = sum(known(w) for w in words)
+        return hits == len(words) if len(words) <= 2 else hits > len(words) / 2
+
+    def busy(self) -> bool:
+        """Спутник отвечает (думает или говорит) либо объявляет напоминание."""
+        return self._turn_lock.locked() or self._speaking
+
+    def interrupt(self):
+        """Перебить: замолчать сразу и бросить недосказанный ответ (Esc или кнопка в окне, голос)."""
+        self._interrupted.set()
+        if self.speaker:
+            self.speaker.cut()
+        self.ui.emit("hush")
+        log("система", "перебили — замолкаю")
+
+    def _play(self, audio, text: str = ""):
+        if self._interrupted.is_set():
+            return
+        with self._speak_lock:
+            if not isinstance(self.ui, NoUI):
+                from .lipsync import FPS, mouth_frames
+
+                self.ui.emit("state", state="speaking")
+                self.ui.emit("say", text=text, fps=FPS, frames=mouth_frames(audio, self.voice.rate),
+                             delay=config.LIP_DELAY)
+            self._speaking, self._turn_played = True, True
+            now = time.monotonic()
+            self._spoken = [(t, x) for t, x in self._spoken if now - t < 20] + [(now, text)]
+            try:
+                self.speaker.play(audio, self.voice.rate)
+            finally:
+                self._speaking = False
+            self._spoke_until = time.monotonic()
+
+    def say(self, text: str):
+        log(config.NAME, text)
+        if self.voice:
+            audio = self.voice.synth(text)
+            if audio is not None:
+                self._play(audio, text)
+                return
+        self.ui.emit("say", text=text)
+
+    # --- таймеры и напоминания ---
+
+    def _reminder_loop(self):
+        while True:
+            for rid, kind, text, due in self.memory.reminders(due_before=time.time()):
+                if self.memory.finish_reminder(rid):
+                    try:
+                        self._announce(kind, text, due)
+                    except Exception as e:  # сбой объявления не должен останавливать остальные напоминания
+                        log("система", f"не удалось объявить напоминание: {e}")
+            time.sleep(1)
+
+    def _announce(self, kind: str, text: str, due: float):
+        if time.time() - due > 120:  # сработало, пока программа была выключена
+            phrase = config.phrase("missed", text)
+        elif kind == "timer":
+            phrase = config.phrase("timer", text)
+        else:
+            phrase = config.phrase("reminder", text)
+        self.ui.emit("notice", text=phrase)
+        with self._speak_lock:
+            self._interrupted.clear()
+            if self.voice:
+                target = ["--target", "sputnik_ec_sink"] if self.echo.active else []
+                subprocess.run(["pw-play", *target, config.ALARM_SOUND], stderr=subprocess.DEVNULL, timeout=10)
+            self.say(phrase)
+            self.ui.emit("state", state="dialog")
+        self.brain.add_assistant(phrase)  # чтобы «отложи на десять минут» было понятно, о чём речь
+        self.dialog_until = time.monotonic() + config.DIALOG_S  # ответить можно без обращения
+
+    def respond(self, text: str, guest: bool = False) -> str:
+        """Ответить и вернуть текст ответа. LLM генерирует предложения, следующее синтезируется,
+        пока играет текущее. guest — говорит не владелец (см. sputnik/voiceid.py)."""
+        self._interrupted.clear()
+        self._turn_text, self._turn_played = text, False
+        brain = self.guest_brain if guest else self.brain
+        self.ui.emit("user", text=text, guest=guest)
+        self.ui.emit("state", state="thinking")
+        if is_reset(text):
+            brain.reset()
+            answer = config.phrase("reset")
+            self.say(answer)
+            return answer
+        if answer := skills.handle(text):
+            brain.remember(text, answer)
+            self.say(answer)
+            return answer
+
+        started = time.monotonic()
+        said: list[str] = []
+        if not self.voice:
+            for sentence in brain.ask(text):
+                if self._interrupted.is_set():
+                    break
+                log(config.NAME, sentence)
+                said.append(sentence)
+                self.ui.emit("say", text=sentence)
+            return " ".join(said)
+
+        audio_q: queue.Queue = queue.Queue(maxsize=3)
+
+        def speak(chunk: str):
+            try:
+                audio = self.voice.synth(chunk)
+            except Exception as e:  # не роняем ответ из-за одной фразы
+                log("система", f"TTS не справился с фразой: {e}")
+                return
+            if audio is not None:
+                audio_q.put((audio, chunk))
+
+        def produce():
+            answer = brain.ask(text)
+            try:
+                pending, spoken = "", False
+                for sentence in answer:
+                    if self._interrupted.is_set():
+                        pending = ""
+                        break
+                    log(config.NAME, sentence)
+                    said.append(sentence)
+                    sentence = f"{pending} {sentence}".strip()
+                    if len(sentence) < self.voice.min_chunk:
+                        pending = sentence  # слишком коротко для синтеза — ждём следующее предложение
+                        continue
+                    pending = ""
+                    for chunk in self.voice.chunks(sentence, first=not spoken):
+                        speak(chunk)
+                        spoken = True
+                if pending:
+                    speak(pending)
+            except Exception as e:
+                log("система", f"ошибка LLM: {e}")
+                speak(config.phrase("brain_down"))
+            finally:
+                answer.close()  # перебили — генерация останавливается, в историю идёт сказанное
+                audio_q.put(None)
+
+        threading.Thread(target=produce, daemon=True).start()
+        first = True
+        with self._speak_lock:  # напоминание не должно вклиниться посреди ответа
+            while (item := audio_q.get()) is not None:
+                if first:
+                    log("система", f"до первого звука {time.monotonic() - started:.1f} с")
+                    first = False
+                self._play(*item)
+        return " ".join(said)
+
+    def respond_typed(self, text: str):
+        """Сообщение из окна приложения: отвечаем и продолжаем разговор без обращения по имени."""
+        with self._turn_lock:
+            log("Вы", f"{text}  (написано)")
+            if is_goodbye(text):
+                self.ui.emit("user", text=text)
+                self._end_dialog("прощание")
+                return
+            self.respond(text)
+            self.dialog_until = time.monotonic() + config.DIALOG_S
+            self.ui.emit("state", state="dialog")
+
+    # --- настройки из окна ---
+
+    def update_settings(self, changes: dict):
+        """Применить изменённые настройки. Модель и голос перезагружаются; остальное действует сразу."""
+        from . import settings
+
+        old_model, old_tts = config.LLM_MODEL, config.TTS_ENGINE
+        settings.apply(changes)
+        if "always_listen" in changes:
+            self.always_listen = bool(changes["always_listen"])
+        if config.LLM_MODEL != old_model:
+            with self._turn_lock:
+                log("система", f"переключаю мозг: {old_model} → {config.LLM_MODEL}…")
+                self.ui.emit("state", state="loading")
+                try:
+                    self.brain.unload(old_model)
+                    self.brain.warmup()
+                    log("система", f"мозг готов: {config.LLM_MODEL}")
+                except Exception as e:
+                    log("система", f"модель {config.LLM_MODEL} не загрузилась ({e}) — возвращаю {old_model}")
+                    config.LLM_MODEL = old_model
+                    settings.save({"model": old_model})
+                    self.brain.warmup()
+                self.ui.emit("state", state="idle")
+        if config.TTS_ENGINE != old_tts and self.voice:
+            with self._turn_lock, self._speak_lock:
+                log("система", f"переключаю голос: {old_tts} → {config.TTS_ENGINE}…")
+                self.ui.emit("state", state="loading")
+                from .tts import Voice
+
+                self.voice = None
+                _free_gpu()
+                try:
+                    self.voice = Voice()
+                    log("система", "голос готов")
+                except Exception as e:
+                    log("система", f"голос {config.TTS_ENGINE} не загрузился ({e}) — возвращаю {old_tts}")
+                    config.TTS_ENGINE = old_tts
+                    settings.save({"tts": old_tts})
+                    self.voice = Voice()
+                self.ui.emit("state", state="idle")
+
+    def set_muted(self, muted: bool):
+        self.muted = muted
+        log("система", "микрофон выключен" if muted else "микрофон включён")
+        self.ui.emit("muted", muted=muted)
+
+    def _end_dialog(self, reason: str):
+        self._interrupted.clear()
+        self.say(config.phrase("bye"))
+        log("система", f"разговор окончен ({reason})")
+        self.dialog_until = 0.0
+        self.brain.end_dialog()
+        self.guest_brain.end_dialog()
+        self.ui.emit("state", state="idle")
+
+    def close(self):
+        log("система", "сохраняю память…")
+        self.brain.end_dialog(wait=True)
+        self.echo.stop()
+
+    # --- режимы работы ---
+
+    def run_text(self):
+        log("система", "текстовый режим, пишите сообщения (Ctrl+C — выход)")
+        while True:
+            try:
+                text = input("> ").strip()
+            except EOFError:
+                return
+            if text:
+                self.respond(text)
+
+    # --- узнавание голоса ---
+
+    def _who(self, audio) -> str:
+        """Кто говорит: owner или guest. Без образца голоса — всегда владелец."""
+        if not (config.VOICE_ID and self.voiceid and self.voiceid.owner is not None):
+            return "owner"
+        if self.owner_confirmed and time.monotonic() < self.dialog_until:
+            return "owner"
+        self.owner_confirmed = False
+        who, sim = self.voiceid.classify(audio)
+        sim_text = f"{sim:.2f}" if sim is not None else "фраза короткая"
+        if who is None:  # не уверен — продолжаем разговор с тем же, с кем он идёт
+            who = self.speaker_who if time.monotonic() < self.dialog_until else "owner"
+            log("голос", f"{'владелец' if who == 'owner' else 'гость'}? ({sim_text}, как в разговоре)")
+        else:
+            log("голос", f"{'владелец' if who == 'owner' else 'гость'} ({sim_text})")
+        if who != self.speaker_who:
+            self.speaker_who = who
+            self.ui.emit("guest", on=who == "guest")
+            if who == "guest":
+                self.ui.emit("notice", text="Говорит не владелец — гостевой режим: личное скрыто")
+        return who
+
+    def confirm_owner(self):
+        """Из окна: «это я» — владелец за компьютером. Голосом так нельзя: гость сказал бы то же самое."""
+        self.owner_confirmed = True
+        self.speaker_who = "owner"
+        self.dialog_until = max(self.dialog_until, time.monotonic() + config.DIALOG_S)
+        self.guest_heard.clear()
+        self.guest_brain.end_dialog()
+        self.ui.emit("guest", on=False)
+        log("голос", "владелец подтвердил себя в окне — до конца разговора это он")
+
+    def _report_guest(self):
+        """Владелец вернулся: рассказать, что спрашивал гость."""
+        if not self.guest_heard:
+            return
+        def short(q: str) -> str:
+            words = q.rstrip(".!?…").split()
+            return " ".join(words[:8]) + ("…" if len(words) > 8 else "")
+
+        asked = ", ".join(f"«{short(q)}»" for q in self.guest_heard[-3:])
+        if len(self.guest_heard) > 3:
+            asked += f" и ещё {len(self.guest_heard) - 3}"
+        self.guest_heard.clear()
+        self.guest_brain.end_dialog()
+        phrase = config.phrase("guest_report", asked)
+        self.say(phrase)
+        self.brain.add_assistant(phrase)
+
+    ENROLL_PHRASES = (
+        "Спутник, какая сегодня погода у меня в городе?",
+        "Напомни мне завтра в девять утра позвонить на работу.",
+        "Съешь же ещё этих мягких французских булок да выпей чаю.",
+        "Расскажи что-нибудь интересное про космос и далёкие звёзды.",
+        "Я хочу, чтобы ты узнавал мой голос среди других людей.",
+    )
+
+    def start_enroll(self):
+        self._enroll_cancel.clear()
+        self._enroll.set()
+
+    def cancel_enroll(self):
+        self._enroll_cancel.set()
+
+    def _run_enroll(self, listener, recognizer):
+        """Записать образец голоса: владелец читает фразы с экрана, по одной."""
+        from .voiceid import VoiceID
+
+        self._enroll.clear()
+        total = len(self.ENROLL_PHRASES)
+        phrases = []
+        self.ui.emit("state", state="listening")
+        for step, phrase in enumerate(self.ENROLL_PHRASES, 1):
+            while True:
+                self.ui.emit("enroll", status="listen", step=step, total=total, phrase=phrase)
+                audio = None
+                while audio is None and not self._enroll_cancel.is_set():
+                    audio = listener.listen(timeout=1.0)
+                if self._enroll_cancel.is_set():
+                    self.ui.emit("enroll", status="cancel")
+                    log("система", "запись образца голоса отменена")
+                    return
+                text = recognizer(audio)
+                if len(audio) >= 1.5 * config.MIC_RATE and len(_norm(text).split()) >= 4:
+                    phrases.append(audio)
+                    break
+                self.ui.emit("enroll", status="retry", step=step, total=total, phrase=phrase, heard=text)
+                time.sleep(1.2)
+        if self.voiceid is None:
+            self.voiceid = VoiceID()
+        meta = self.voiceid.enroll(phrases)
+        log("система", f"образец голоса записан: похожесть фраз {', '.join(f'{x:.2f}' for x in meta['scores'])}; "
+                        f"порог владельца {meta['owner_min']:.2f}")
+        self.ui.emit("enroll", status="done", **meta)
+        self.speaker_who = "owner"
+
+    def forget_voice(self):
+        if self.voiceid:
+            self.voiceid.forget()
+        log("система", "образец голоса удалён — узнавание выключено")
+
+    def voice_status(self) -> dict:
+        vid = self.voiceid
+        if vid is None or vid.owner is None:
+            return {"enrolled": False, "available": vid is not None}
+        return {"enrolled": True, "available": True, "date": vid.meta.get("date", ""),
+                "owner_min": vid.owner_min}
+
+    def run_voice(self, always_listen: bool):
+        from .audio import EC_SOURCE, Microphone
+        from .stt import PhraseListener, Recognizer
+
+        self.always_listen = always_listen
+        log("система", "загружаю распознавание речи (GigaAM v3)…")
+        recognizer = Recognizer()
+        mic = Microphone(rate=config.MIC_RATE, target=EC_SOURCE if self.echo.active else None)
+        listener = PhraseListener(mic)
+        try:
+            from .voiceid import VoiceID
+
+            self.voiceid = VoiceID()
+            if self.voiceid.owner is not None:
+                log("система", "узнаю голос владельца — с чужими говорю в гостевом режиме")
+        except Exception as e:
+            log("система", f"узнавание голоса недоступно: {e}")
+
+        hint = "просто говорите" if self.always_listen else f"обратитесь по имени: «{config.NAME}, …»"
+        self.ui.emit("state", state="dialog" if self.always_listen else "idle")
+        self.say(config.phrase("greeting"))
+        log("система", f"слушаю — {hint} (Ctrl+C — выход)")
+        mic.clear()
+
+        heard: dict = {}  # распознанное при проверке паузы, чтобы не распознавать ту же фразу дважды
+        turn: dict = {"asked": False, "worker": None, "glue": "", "busy_start": False, "who": "owner"}
+
+        def is_complete(audio) -> bool:
+            heard["len"], heard["text"] = len(audio), recognizer(audio)
+            if looks_unfinished(heard["text"]):
+                log("фон", f"{heard['text']}  (пауза посреди фразы — жду продолжения)")
+                return False
+            return True
+
+        def can_barge() -> bool:
+            return config.BARGE in ("name", "any") and self.echo.active
+
+        def accept_barge(audio) -> bool:
+            """Перебивают ли Спутника: начало речи распознаём сразу, своё эхо и шум пропускаем."""
+            if not can_barge() or self.muted:
+                return True  # решит on_speech: без перебивания такая фраза всё равно отбрасывается
+            heard = recognizer(audio)
+            if config.BARGE == "name":
+                # только по имени или стоп-слову: эхо собственной речи их почти никогда не содержит
+                if not (find_request(heard)[0] or is_stop(heard)) or self.is_echo(heard):
+                    if heard:
+                        log("фон", f"{heard}  (не обращение или эхо — не перебиваю)")
+                    return False
+            elif self.is_echo(heard):
+                log("фон", f"{heard or '(шум)'}  (эхо своей речи — не перебиваю)")
+                return False
+            return True
+
+        def on_speech():
+            turn["busy_start"] = busy = self.busy()
+            if self.muted or (busy and not can_barge()):
+                return
+            if busy:
+                # Перебили, пока Спутник ещё думал и не сказал ни звука, — это продолжение запроса.
+                if not self._turn_played and self._turn_text:
+                    turn["glue"] = self._turn_text
+                self.interrupt()
+            self.ui.emit("state", state="listening")
+
+        def answer(text: str, request: str, who: str):
+            guest = who == "guest"
+            with self._turn_lock:
+                if not guest:
+                    self._report_guest()
+                elif request:
+                    self.guest_heard.append(request)
+                if request and is_goodbye(request):
+                    self.ui.emit("user", text=text, guest=guest)
+                    self._end_dialog("прощание")
+                    turn["asked"] = False
+                    return
+                reply = self.respond(request, guest=guest) if request else ""
+                if not request:
+                    self.ui.emit("user", text=text, guest=guest)
+                    self.say(config.phrase("listening"))
+            turn["asked"] = reply.rstrip().endswith("?")
+            self.dialog_until = time.monotonic() + config.DIALOG_S
+
+        while True:
+            if self._enroll.is_set():
+                if turn["worker"]:
+                    turn["worker"].join()
+                self._run_enroll(listener, recognizer)
+                mic.clear()
+                continue
+            in_dialog = self.always_listen or time.monotonic() < self.dialog_until
+            if not self.busy():
+                self.ui.emit("state", state="dialog" if in_dialog else "idle")
+            # Ждём речь короткими отрезками: разговор может начаться или продлиться из окна приложения.
+            # Пока Спутник говорит, слушаем строже: перебивает только устойчивая речь.
+            audio = listener.listen(timeout=1.0, on_speech=on_speech, strict=self.busy, accept=accept_barge,
+                                    is_complete=None if self.muted or not config.SMART_PAUSE else is_complete)
+            if audio is None:
+                if self.dialog_until and time.monotonic() >= self.dialog_until and not self.busy():
+                    log("система", f"разговор окончен (тишина {config.DIALOG_S:.0f} с)")
+                    self.dialog_until, turn["asked"] = 0.0, False
+                    self.brain.end_dialog()
+                    self.guest_brain.end_dialog()
+                continue
+            if self.muted:
+                continue
+            barged = turn["busy_start"] and can_barge()
+            # Без подавления эха фраза, начатая, пока Спутник говорил, — это его собственный голос.
+            if not barged and (turn["busy_start"] or
+                               time.monotonic() - len(audio) / config.MIC_RATE + 0.3 < self._spoke_until):
+                log("фон", "эхо собственной речи — пропускаю")
+                continue
+            if turn["worker"]:
+                turn["worker"].join()  # перебитый ответ дописывает историю
+            in_dialog = barged or self.always_listen or time.monotonic() < self.dialog_until
+
+            t0 = time.monotonic()
+            text = heard["text"] if heard.get("len") == len(audio) else recognizer(audio)
+            heard.clear()
+            glue, turn["glue"] = turn["glue"], ""
+            if not text:
+                self.ui.emit("state", state="dialog" if in_dialog else "idle")
+                continue
+            addressed, request = find_request(text)
+            if not (addressed or in_dialog):
+                log("фон", f"{text}  (без обращения — пропускаю)")
+                continue
+            # Перебили одним словом: пока Спутник ещё звучит, подавление эха съедает часть слов
+            # («Спутник, стоп» → «Потник»), поэтому короткое перебивание — просьба замолчать.
+            if barged and self.is_echo(text) and not is_stop(request):
+                log("фон", f"{text}  (эхо своей речи — пропускаю)")
+                self.ui.emit("state", state="dialog")
+                continue
+            if barged and (is_stop(request) or len(_norm(request).split()) <= 1):
+                log("Вы", f"{text}  (перебили — молчу)")
+                self.ui.emit("state", state="dialog")
+                self.dialog_until = time.monotonic() + config.DIALOG_S
+                continue
+            if not addressed and is_filler(request) and not turn["asked"]:
+                log("фон", f"{text}  (междометие — пропускаю)")
+                continue
+            who = self._who(audio)
+            # Продолжение запроса — только от того же человека, что задал его
+            if glue and request and who == turn["who"]:
+                request = f"{glue} {request}"
+                text = request
+
+            log("Вы" if who == "owner" else "Гость", f"{text}  → «{request}»  ({time.monotonic() - t0:.2f} с)")
+            turn["who"] = who
+            turn["worker"] = threading.Thread(target=answer, args=(text, request, who), daemon=True)
+            turn["worker"].start()
+            if not can_barge():
+                # Без подавления эха не слушаем, пока отвечаем: ждём ответ, пока эхо стихнет,
+                # и выбрасываем всё, что микрофон услышал за это время.
+                turn["worker"].join()
+                time.sleep(0.3)
+                mic.clear()
+
+
+def main():
+    # Клон голоса и LLM делят 8 ГБ видеопамяти: так PyTorch меньше теряет на фрагментации.
+    os.environ.setdefault("PYTORCH_CUDA_ALLOC_CONF", "expandable_segments:True")
+    p = argparse.ArgumentParser(description=f"{config.NAME} — локальный голосовой ассистент")
+    p.add_argument("--text", action="store_true", help="писать с клавиатуры вместо микрофона")
+    p.add_argument("--mute", action="store_true", help="не озвучивать ответы (только с --text)")
+    p.add_argument("--always", action="store_true", help="реагировать на любую речь, без обращения по имени")
+    p.add_argument("--model", help=f"модель Ollama (по умолчанию {config.LLM_MODEL})")
+    p.add_argument("--tts", choices=["eleven", "piper", "clone"],
+                   help=f"голос (по умолчанию {config.TTS_ENGINE}): eleven — облачный ElevenLabs, "
+                        "piper — локальный, clone — локальный клон voices/jarvis.wav")
+    args = p.parse_args()
+
+    # Настройки, сохранённые в окне приложения (стиль, пауза и т. д.); аргументы запуска важнее.
+    from . import settings
+
+    prefs = settings.load()
+    settings.apply(prefs, skip=tuple(k for k, v in {"tts": args.tts, "model": args.model}.items() if v))
+    if args.tts:
+        config.TTS_ENGINE = args.tts
+
+    if args.model:
+        config.LLM_MODEL = args.model
+
+    assistant = Assistant(speak=not (args.text and args.mute))
+    try:
+        if args.text:
+            assistant.run_text()
+        else:
+            assistant.run_voice(always_listen=args.always or prefs["always_listen"])
+    except KeyboardInterrupt:
+        print()
+    assistant.close()
+    log("система", "до связи, сэр.")
+    sys.stdout.flush()
+    os._exit(0)  # фоновые потоки (микрофон, недосказанный ответ) не держат процесс и не роняют его при выходе
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,382 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Спутник — личный голосовой ассистент</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600;700&family=Manrope:wght@400;500;600;700&display=swap">
+<style>
+@page { size: 1920px 1080px; margin: 0; }
+* { margin: 0; box-sizing: border-box; }
+html, body { padding: 0; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+section { width: 1920px; height: 1080px; position: relative; overflow: hidden; page-break-after: always; }
+section:last-child { page-break-after: auto; }
+ul { padding-left: 1.1em; }
+table { border-collapse: collapse; width: 100%; }
+th, td { text-align: left; padding: 0.35em 0.6em; border-bottom: 1px solid rgba(15, 26, 51, 0.15); vertical-align: top; }
+th { border-bottom: 2px solid #0F1A33; font-weight: 600; letter-spacing: 0.04em; }
+</style></head><body>
+<section id="cover" data-transition="fade" style="background:radial-gradient(ellipse at 82% 18%, #2A3F73 0%, #0F1A33 55%, #0A1226 100%);color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px;display:flex;flex-direction:column;justify-content:end;gap:32px">
+<svg aria-label="Планета с орбитой и спутником" style="position:absolute;left:1060px;top:40px;width:760px;height:760px" width="760" height="760" viewBox="0 0 400 400" xmlns="http://www.w3.org/2000/svg">
+<defs>
+<radialGradient id="pl" cx="38%" cy="35%" r="70%"><stop offset="0%" stop-color="#3F5A9A"/><stop offset="60%" stop-color="#1B2A52"/><stop offset="100%" stop-color="#0C1530"/></radialGradient>
+<linearGradient id="gl" x1="0" x2="1"><stop offset="0%" stop-color="#C9973B" stop-opacity="0"/><stop offset="50%" stop-color="#C9973B" stop-opacity="0.95"/><stop offset="100%" stop-color="#C9973B" stop-opacity="0"/></linearGradient>
+</defs>
+<circle cx="200" cy="200" r="190" fill="none" stroke="#8FA3D6" stroke-opacity="0.08"/>
+<circle cx="200" cy="200" r="135" fill="none" stroke="#8FA3D6" stroke-opacity="0.14" stroke-dasharray="2 6"/>
+<circle cx="200" cy="200" r="78" fill="url(#pl)"/>
+<circle cx="200" cy="200" r="78" fill="none" stroke="#7F98D4" stroke-opacity="0.55" stroke-width="1.2"/>
+<ellipse cx="200" cy="200" rx="170" ry="62" fill="none" stroke="#8FA3D6" stroke-opacity="0.25" transform="rotate(-24 200 200)"/>
+<path d="M 48 262 A 170 62 -24 0 0 352 138" fill="none" stroke="url(#gl)" stroke-width="2"/>
+<g transform="translate(330 120) rotate(-24)"><circle r="7" fill="#E9C27A"/><line x1="-4" y1="4" x2="-22" y2="20" stroke="#E9C27A" stroke-width="1.4"/><line x1="-2" y1="6" x2="-12" y2="26" stroke="#E9C27A" stroke-width="1.4"/><line x1="2" y1="6" x2="2" y2="28" stroke="#E9C27A" stroke-width="1.4"/><line x1="5" y1="4" x2="16" y2="23" stroke="#E9C27A" stroke-width="1.4"/></g>
+<circle cx="70" cy="70" r="1.2" fill="#FFFFFF" opacity="0.7"/><circle cx="120" cy="40" r="0.8" fill="#FFFFFF" opacity="0.6"/><circle cx="360" cy="260" r="0.9" fill="#FFFFFF" opacity="0.6"/><circle cx="40" cy="180" r="0.8" fill="#FFFFFF" opacity="0.5"/>
+</svg>
+<p style="font-size:26px;letter-spacing:8px;text-transform:uppercase;color:#C9973B;font-weight:600">Личный голосовой ассистент</p>
+<h1 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:200px;font-weight:600;line-height:1;color:#F7F5F0">Спутник</h1>
+<p style="font-size:40px;line-height:1.4;color:#C6CDE0;max-width:1000px">Понимает речь, помнит контекст и выполняет поручения. Работает на вашем компьютере, без облачных ИИ.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:1100px;font-size:24px;color:#8F9ABB">Презентация продукта · октябрь 2026</p>
+</section>
+<section id="context" data-transition="fade" style="background:#0F1A33;color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;justify-content:space-between;gap:48px">
+<div style="display:flex;flex-direction:column;gap:28px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#C9973B;font-weight:600">Зачем он нужен</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:88px;font-weight:600;line-height:1.1;color:#F7F5F0;max-width:1500px">Привычные голосовые ассистенты слушают вас через чужие серверы</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:32px">
+<div style="display:flex;flex-direction:column;gap:16px;border-top:2px solid #3A4A72;padding:28px 0 0">
+<h3 style="font-size:36px;font-weight:600;color:#F7F5F0">Речь уходит в облако</h3>
+<p style="font-size:28px;line-height:1.45;color:#C6CDE0">Голос, запросы и история разговоров обрабатываются и хранятся у поставщика.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:16px;border-top:2px solid #3A4A72;padding:28px 0 0">
+<h3 style="font-size:36px;font-weight:600;color:#F7F5F0">Правила задаёт поставщик</h3>
+<p style="font-size:28px;line-height:1.45;color:#C6CDE0">Модель, голос, характер и набор функций выбираете не вы.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:16px;border-top:2px solid #3A4A72;padding:28px 0 0">
+<h3 style="font-size:36px;font-weight:600;color:#F7F5F0">Без сети — тишина</h3>
+<p style="font-size:28px;line-height:1.45;color:#C6CDE0">Нет интернета — нет ассистента, даже для таймера или заметки.</p>
+</div>
+</div>
+<p style="font-size:36px;line-height:1.4;color:#E9C27A;max-width:1500px">Спутник устроен иначе: всё, что вы ему говорите, остаётся на вашем компьютере.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#8F9ABB">Спутник · 2</p>
+</section>
+<section id="how" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:56px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Как он устроен</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Три модели, один компьютер</h2>
+</div>
+<div style="display:flex;align-items:stretch;gap:24px">
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:40px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:56px;height:56px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>
+<h3 style="font-size:40px;font-weight:700;color:#0F1A33">Слух</h3>
+<p style="font-size:28px;line-height:1.45;color:#4A5363">Silero VAD ловит начало и конец фразы, GigaAM v3 от Сбера переводит речь в текст.</p>
+<p style="font-size:26px;font-weight:600;color:#1D2D55">≈ 0,2 с на фразу</p>
+</div>
+<svg viewBox="0 0 56 28" style="width:56px;height:28px;background:#C9973B;align-self:center;background:none;flex:none"><path d="M0 9h34V0l22 14-22 14v-9H0z" fill="#C9973B"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:40px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:56px;height:56px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6M10 21h4M12 3a6 6 0 0 0-4 10.5c.7.7 1 1.5 1 2.5h6c0-1 .3-1.8 1-2.5A6 6 0 0 0 12 3z"/></svg>
+<h3 style="font-size:40px;font-weight:700;color:#0F1A33">Мозг</h3>
+<p style="font-size:28px;line-height:1.45;color:#4A5363">Языковая модель T-lite-it-2.1 от Т-Банка: отвечает, рассуждает и сама решает, когда что-то сделать.</p>
+<p style="font-size:26px;font-weight:600;color:#1D2D55">8 млрд параметров</p>
+</div>
+<svg viewBox="0 0 56 28" style="width:56px;height:28px;background:#C9973B;align-self:center;background:none;flex:none"><path d="M0 9h34V0l22 14-22 14v-9H0z" fill="#C9973B"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:16px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:40px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:56px;height:56px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7 4l13 8-13 8z"/></svg>
+<h3 style="font-size:40px;font-weight:700;color:#0F1A33">Голос</h3>
+<p style="font-size:28px;line-height:1.45;color:#4A5363">CosyVoice 3 говорит собственным узнаваемым тембром, синтезированным по образцу.</p>
+<p style="font-size:26px;font-weight:600;color:#1D2D55">быстрее реального времени</p>
+</div>
+</div>
+<p style="font-size:32px;line-height:1.4;color:#0F1A33">От конца вашей фразы до первого звука ответа — <b>около двух–трёх секунд</b>. Всё считается на видеокарте ноутбука.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 3</p>
+</section>
+<section id="skills" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:48px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Что он умеет</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Шесть умений в одном голосе</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px">
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Разговор</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Отвечает на вопросы, ведёт диалог без повторения имени.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Память</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Знает о вас главное и помнит прошлые разговоры.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Дела</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Заметки, таймеры и напоминания, которые переживают перезапуск.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Компьютер</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Громкость, пауза и треки в любом плеере, запуск приложений.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Интернет</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Погода, курсы ЦБ, новости, поиск, чтение страниц и GitHub.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:12px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:20px;padding:36px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.8 5.8 6.2.9-4.5 4.4 1 6.2L12 17.4 6.5 20.3l1-6.2L3 9.7l6.2-.9z"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Характер</h3>
+<p style="font-size:26px;line-height:1.45;color:#4A5363">Четыре стиля: дворецкий, друг, деловой, остряк.</p>
+</div>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 4</p>
+</section>
+<section id="face" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:grid;grid-template-columns:1000px 1fr;gap:80px;align-items:center">
+<img src="img/window.jpg" alt="Окно Спутника: лицо из светящихся точек, журнал разговора и поле ввода" style="width:1000px;height:614px;object-fit:contain;border-radius:20px;background:#0F1A33">
+<div style="display:flex;flex-direction:column;gap:28px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Окно</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:72px;font-weight:600;line-height:1.1;color:#0F1A33">Живое лицо на экране</h2>
+</div>
+<div style="display:flex;flex-direction:column;gap:20px;border-left:3px solid #C9973B;padding:0 0 0 32px">
+<p style="font-size:28px;line-height:1.45;color:#4A5363"><b style="color:#0F1A33">Губы в такт голосу.</b> Движение рта считается по звуку ответа.</p>
+<p style="font-size:28px;line-height:1.45;color:#4A5363"><b style="color:#0F1A33">Выражение по смыслу.</b> Радость, ирония, сочувствие — всего восемь, Спутник выбирает сам.</p>
+<p style="font-size:28px;line-height:1.45;color:#4A5363"><b style="color:#0F1A33">Настройки в окне.</b> Стиль общения, модель, голос, перебивание.</p>
+</div>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 5</p>
+</section>
+<section id="dialog" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:grid;grid-template-columns:1fr 1fr;gap:96px;align-items:center">
+<div style="display:flex;flex-direction:column;gap:24px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Разговор</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Говорите как с человеком</h2>
+<ul style="font-size:28px;line-height:1.5;color:#4A5363;display:flex;flex-direction:column;gap:14px">
+<li>Имя можно произнести в любом месте фразы, даже с ошибкой распознавания.</li>
+<li>Дальше — без имени, пока идёт разговор. Сорок секунд тишины или «спасибо, всё» его завершают.</li>
+<li>«Угу», «понятно», посторонний шум и собственное эхо он пропускает.</li>
+<li>Задумались посреди фразы — подождёт. Перебить можно словом «стоп» или клавишей Esc.</li>
+</ul>
+</div>
+<div style="display:flex;flex-direction:column;gap:20px;background:#0F1A33;border-radius:28px;padding:48px">
+<p style="font-size:26px;line-height:1.4;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:16px 26px;align-self:end">Спутник, какая завтра погода?</p>
+<p style="font-size:26px;line-height:1.4;color:#E8ECF6;background:#24345E;border-radius:22px;padding:16px 26px;align-self:start;max-width:600px">Завтра от семи до двенадцати градусов, пасмурно, без дождя, сэр.</p>
+<p style="font-size:26px;line-height:1.4;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:16px 26px;align-self:end">А в субботу?</p>
+<p style="font-size:26px;line-height:1.4;color:#E8ECF6;background:#24345E;border-radius:22px;padding:16px 26px;align-self:start;max-width:600px">В субботу теплее — до пятнадцати, к вечеру возможен дождь.</p>
+<p style="font-size:26px;line-height:1.4;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:16px 26px;align-self:end">Спасибо, всё.</p>
+<p style="font-size:26px;line-height:1.4;color:#E8ECF6;background:#24345E;border-radius:22px;padding:16px 26px;align-self:start">Обращайтесь, сэр.</p>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 6</p>
+</section>
+<section id="memory" data-transition="fade" style="background:#0F1A33;color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:48px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#C9973B;font-weight:600">Память</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#F7F5F0">Помнит вас, а не только последнюю фразу</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px">
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">01</p>
+<h3 style="font-size:36px;font-weight:700;color:#F7F5F0">Текущий разговор</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Последние реплики дословно, ранние — в сжатой сводке. Нить не теряется даже в долгой беседе.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">02</p>
+<h3 style="font-size:36px;font-weight:700;color:#F7F5F0">Факты о вас</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Имя, работа, близкие, предпочтения, даты. Устаревшее исправляет сам.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">03</p>
+<h3 style="font-size:36px;font-weight:700;color:#F7F5F0">Журнал разговоров</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Короткая сводка каждого разговора с датой: «о чём мы говорили вчера?»</p>
+</div>
+</div>
+<div style="display:flex;gap:16px;flex-wrap:wrap">
+<p style="font-size:26px;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:12px 24px">Запомни, что у меня день рождения пятнадцатого марта</p>
+<p style="font-size:26px;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:12px 24px">Что ты обо мне знаешь?</p>
+<p style="font-size:26px;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:12px 24px">Забудь, что я катаюсь на велосипеде</p>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#8F9ABB">Спутник · 7</p>
+</section>
+<section id="tools" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:40px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Поручения</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Просите своими словами — он делает</h2>
+</div>
+<table style="font-size:28px;color:#0F1A33">
+<tr><th style="width:42%;font-size:24px;color:#6B7280">Вы говорите</th><th style="width:58%;font-size:24px;color:#6B7280">Спутник делает</th></tr>
+<tr><td style="width:42%">«Запиши в заметки: …»</td><td style="width:58%;color:#4A5363">Сохраняет заметку и копию в «Документы»</td></tr>
+<tr><td style="width:42%">«Напомни в семь вечера позвонить маме»</td><td style="width:58%;color:#4A5363">В 19:00 — сигнал и голосом: «Сэр, напоминаю…»</td></tr>
+<tr><td style="width:42%">«Поставь таймер на пять минут»</td><td style="width:58%;color:#4A5363">Отсчитывает, даже если вы заняты другим</td></tr>
+<tr><td style="width:42%">«Сделай потише», «пауза», «дальше»</td><td style="width:58%;color:#4A5363">Громкость и любой открытый плеер, включая браузер</td></tr>
+<tr><td style="width:42%">«Открой калькулятор»</td><td style="width:58%;color:#4A5363">Запускает установленное приложение по названию</td></tr>
+</table>
+<p style="font-size:28px;line-height:1.45;color:#0F1A33">Каждое действие — реальный вызов, а не обещание: в журнале видно, что сделано. Напоминания переживают перезапуск, пропущенные он объявит при следующем запуске.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 8</p>
+</section>
+<section id="web" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:grid;grid-template-columns:1fr 1fr;gap:96px;align-items:center">
+<div style="display:flex;flex-direction:column;gap:24px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Интернет</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Ищет, а не выдумывает</h2>
+<p style="font-size:28px;line-height:1.5;color:#4A5363">О текущих событиях Спутник сначала ищет и отвечает только тем, что нашёл. Пока ищет — предупреждает: «Секунду, сэр».</p>
+<table style="font-size:26px;color:#0F1A33">
+<tr><th style="width:40%;font-size:24px;color:#6B7280">Что</th><th style="width:60%;font-size:24px;color:#6B7280">Откуда</th></tr>
+<tr><td style="width:40%">Погода</td><td style="width:60%;color:#4A5363">Open-Meteo, до семи дней</td></tr>
+<tr><td style="width:40%">Курсы валют</td><td style="width:60%;color:#4A5363">Центробанк России</td></tr>
+<tr><td style="width:40%">Новости</td><td style="width:60%;color:#4A5363">ТАСС и РИА Новости</td></tr>
+<tr><td style="width:40%">Поиск</td><td style="width:60%;color:#4A5363">DuckDuckGo, запасной — Bing</td></tr>
+</table>
+</div>
+<div style="display:flex;flex-direction:column;gap:24px;background:#FFFFFF;border:1px solid #E2E0D8;border-radius:28px;padding:48px">
+<div style="display:flex;align-items:center;gap:16px">
+<svg viewBox="0 0 24 24" style="color:#8C6420;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h6a2 2 0 0 1 2 2v14a2 2 0 0 0-2-2H4zM20 4h-6a2 2 0 0 0-2 2v14a2 2 0 0 1 2-2h6z"/></svg>
+<h3 style="font-size:36px;font-weight:700;color:#0F1A33">Чтение страниц и GitHub</h3>
+</div>
+<p style="font-size:28px;line-height:1.5;color:#4A5363">Назовите адрес и вопрос. Спутник прочитает страницу или описание репозитория по частям и перескажет только то, что относится к делу.</p>
+<p style="font-size:26px;line-height:1.4;color:#5A3D0A;background:#F3E3C3;border-radius:22px;padding:16px 26px;align-self:end">Прочитай репозиторий CosyVoice — что это?</p>
+<p style="font-size:26px;line-height:1.4;color:#E8ECF6;background:#24345E;border-radius:22px;padding:16px 26px;align-self:start">Система синтеза речи на девяти языках с клонированием голоса по короткому образцу, сэр.</p>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 9</p>
+</section>
+<section id="security" data-transition="fade" style="background:#0F1A33;color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:44px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#C9973B;font-weight:600">Безопасность и приватность</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#F7F5F0">Ваши слова остаются у вас</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr;gap:24px">
+<div style="display:flex;gap:24px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:32px">
+<svg viewBox="0 0 24 24" style="color:#C9973B;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px">
+<h3 style="font-size:32px;font-weight:700;color:#F7F5F0">Речь не покидает компьютер</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Распознавание, ответы и голос считаются локально. Аудио не записывается — хранится только текст.</p>
+</div>
+</div>
+<div style="display:flex;gap:24px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:32px">
+<svg viewBox="0 0 24 24" style="color:#C9973B;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px">
+<h3 style="font-size:32px;font-weight:700;color:#F7F5F0">Данные в одном файле</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Память, заметки и напоминания — на вашем диске. Скопировать или удалить их можно одним действием.</p>
+</div>
+</div>
+<div style="display:flex;gap:24px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:32px">
+<svg viewBox="0 0 24 24" style="color:#C9973B;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px">
+<h3 style="font-size:32px;font-weight:700;color:#F7F5F0">Сеть — только по делу</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Наружу уходят лишь запросы о погоде, курсах, новостях, поиск и страницы, которые вы попросили прочитать.</p>
+</div>
+</div>
+<div style="display:flex;gap:24px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:32px">
+<svg viewBox="0 0 24 24" style="color:#C9973B;width:48px;height:48px;flex:none" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3M15 8l2 2"/></svg>
+<div style="flex:1;display:flex;flex-direction:column;gap:10px">
+<h3 style="font-size:32px;font-weight:700;color:#F7F5F0">Ограниченные полномочия</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Запускает только установленные приложения, не выполняет произвольных команд и не трогает ваши файлы.</p>
+</div>
+</div>
+</div>
+<p style="font-size:26px;line-height:1.45;color:#8F9ABB;max-width:1600px">Без учётных записей. Модели открытые (Apache-2.0, MIT) и проверяемые. Сейчас данные защищены правами учётной записи компьютера; шифрование хранилища — в планах.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#8F9ABB">Спутник · 10</p>
+</section>
+<section id="voiceid" data-transition="fade" style="background:#0F1A33;color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:48px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#C9973B;font-weight:600">Узнавание голоса</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#F7F5F0">Чужой голос — гостевой режим</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px">
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">01</p>
+<h3 style="font-size:34px;font-weight:700;color:#F7F5F0">Образец из пяти фраз</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Владелец один раз читает их вслух с экрана. Отпечаток голоса хранится на диске, без записи аудио.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">02</p>
+<h3 style="font-size:34px;font-weight:700;color:#F7F5F0">Гостю — только общее</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Погода, поиск, новости, таймер. О владельце ни слова, память, заметки и напоминания закрыты.</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:14px;background:#17254A;border:1px solid #2C3D6B;border-radius:20px;padding:36px">
+<p style="font-size:24px;color:#C9973B;font-weight:600">03</p>
+<h3 style="font-size:34px;font-weight:700;color:#F7F5F0">Владелец в курсе</h3>
+<p style="font-size:26px;line-height:1.45;color:#C6CDE0">Когда вы снова заговорите, Спутник скажет, что с ним говорил другой человек и о чём спрашивал.</p>
+</div>
+</div>
+<p style="font-size:26px;line-height:1.45;color:#8F9ABB;max-width:1600px">Голос сверяется по каждой фразе на процессоре компьютера, моделью CAM++ (Apache-2.0). Разговоры с гостями в память не записываются.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#8F9ABB">Спутник · 11</p>
+</section>
+<section id="compare" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:40px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Отличия</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Спутник и облачные ассистенты</h2>
+</div>
+<table style="font-size:27px;color:#0F1A33">
+<tr><th style="width:28%;font-size:24px;color:#6B7280"></th><th style="width:36%;font-size:24px;color:#8C6420">Спутник</th><th style="width:36%;font-size:24px;color:#6B7280">Типичный облачный ассистент</th></tr>
+<tr><td style="width:28%;font-weight:600">Обработка речи</td><td style="width:36%">На вашем компьютере</td><td style="width:36%;color:#6B7280">На серверах поставщика</td></tr>
+<tr><td style="width:28%;font-weight:600">Без интернета</td><td style="width:36%">Разговор, память, заметки, таймеры</td><td style="width:36%;color:#6B7280">Не работает</td></tr>
+<tr><td style="width:28%;font-weight:600">Память о вас</td><td style="width:36%">Локально, под вашим контролем</td><td style="width:36%;color:#6B7280">У поставщика</td></tr>
+<tr><td style="width:28%;font-weight:600">Голос и характер</td><td style="width:36%">Свой голос по образцу, четыре стиля общения</td><td style="width:36%;color:#6B7280">Из набора поставщика</td></tr>
+<tr><td style="width:28%;font-weight:600">Модели</td><td style="width:36%">Открытые, заменяемые</td><td style="width:36%;color:#6B7280">Закрытые</td></tr>
+<tr><td style="width:28%;font-weight:600">Свежие данные</td><td style="width:36%">Только из найденного, с источником</td><td style="width:36%;color:#6B7280">Зависит от сервиса</td></tr>
+</table>
+<p style="position:absolute;left:128px;bottom:64px;width:1600px;font-size:24px;color:#6B7280">Спутник · 12 · Сравнение с типичной архитектурой облачных ассистентов; отдельные продукты могут отличаться.</p>
+</section>
+<section id="voice" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:grid;grid-template-columns:5fr 7fr;gap:96px;align-items:center">
+<div style="display:flex;flex-direction:column;gap:12px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Голос</p>
+<p style="font-family:'Manrope', Arial, sans-serif;font-size:260px;font-weight:400;line-height:1;letter-spacing:-8px;color:#0F1A33">10 с</p>
+<p style="font-size:30px;line-height:1.4;color:#4A5363">образца речи — и Спутник говорит этим тембром</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:32px">
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:72px;font-weight:600;line-height:1.1;color:#0F1A33">Узнаваемый голос с правильными ударениями</h2>
+<div style="display:flex;flex-direction:column;gap:20px;border-left:3px solid #C9973B;padding:0 0 0 32px">
+<p style="font-size:28px;line-height:1.5;color:#4A5363"><b style="color:#0F1A33">Выбран на слух.</b> Шесть систем синтеза сравнивались на фразах с трудными ударениями — «готов», «дыры», «замок». Победила CosyVoice 3.</p>
+<p style="font-size:28px;line-height:1.5;color:#4A5363"><b style="color:#0F1A33">Понятная речь.</b> Числа и единицы — словами и в нужном падеже: «три метра в секунду», «восемьдесят пять рублей». Английские названия произносит как есть.</p>
+<p style="font-size:28px;line-height:1.5;color:#4A5363"><b style="color:#0F1A33">Свой характер.</b> Голос и манеру можно заменить: достаточно другого образца.</p>
+</div>
+</div>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 13</p>
+</section>
+<section id="roadmap" data-transition="fade" style="background:#F7F5F0;color:#0F1A33;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;gap:48px">
+<div style="display:flex;flex-direction:column;gap:20px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#8C6420;font-weight:600">Планы</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:80px;font-weight:600;line-height:1.1;color:#0F1A33">Что уже есть и что дальше</h2>
+</div>
+<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:24px">
+<div style="display:flex;flex-direction:column;gap:20px;border-top:6px solid #0F1A33;background:#FFFFFF;border-radius:0 0 20px 20px;padding:36px">
+<p style="font-size:24px;letter-spacing:4px;text-transform:uppercase;color:#0F1A33;font-weight:700">Уже появилось</p>
+<ul style="font-size:28px;line-height:1.45;color:#0F1A33;display:flex;flex-direction:column;gap:14px">
+<li>Окно с живым лицом</li>
+<li>Стили общения</li>
+<li>Узнавание голоса</li>
+<li>Перебивание: «стоп» и Esc</li>
+</ul>
+</div>
+<div style="display:flex;flex-direction:column;gap:20px;border-top:6px solid #C9973B;background:#FFFFFF;border-radius:0 0 20px 20px;padding:36px">
+<p style="font-size:24px;letter-spacing:4px;text-transform:uppercase;color:#8C6420;font-weight:700">Далее</p>
+<ul style="font-size:28px;line-height:1.45;color:#0F1A33;display:flex;flex-direction:column;gap:14px">
+<li>Музыка по названию</li>
+<li>Календарь и встречи</li>
+<li>Сообщения в мессенджерах</li>
+<li>Шифрование хранилища</li>
+</ul>
+</div>
+<div style="display:flex;flex-direction:column;gap:20px;border-top:6px solid #8F9ABB;background:#FFFFFF;border-radius:0 0 20px 20px;padding:36px">
+<p style="font-size:24px;letter-spacing:4px;text-transform:uppercase;color:#4A5363;font-weight:700">Позже</p>
+<ul style="font-size:28px;line-height:1.45;color:#0F1A33;display:flex;flex-direction:column;gap:14px">
+<li>Умный дом</li>
+<li>Установка в один шаг</li>
+<li>Несколько голосов на выбор</li>
+<li>Компьютеры без видеокарты</li>
+</ul>
+</div>
+</div>
+<p style="font-size:28px;line-height:1.45;color:#4A5363">Принцип не меняется: всё, что можно сделать на вашем компьютере, делается на нём.</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#6B7280">Спутник · 14</p>
+</section>
+<section id="closing" data-transition="fade" style="background:radial-gradient(ellipse at 18% 82%, #2A3F73 0%, #0F1A33 55%, #0A1226 100%);color:#F7F5F0;font-family:'Manrope', Arial, sans-serif;padding:128px 128px 160px;display:flex;flex-direction:column;justify-content:center;gap:40px">
+<p style="font-size:26px;letter-spacing:6px;text-transform:uppercase;color:#C9973B;font-weight:600">Спутник</p>
+<h2 style="font-family:'Cormorant Garamond', Georgia, serif;font-size:112px;font-weight:600;line-height:1.05;color:#F7F5F0;max-width:1500px">Ассистент, который работает на вас — и только у вас</h2>
+<div style="display:flex;gap:64px">
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="font-size:44px;font-weight:700;color:#E9C27A">0</p>
+<p style="font-size:26px;color:#C6CDE0">облачных ИИ</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="font-size:44px;font-weight:700;color:#E9C27A">15</p>
+<p style="font-size:26px;color:#C6CDE0">инструментов</p>
+</div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<p style="font-size:44px;font-weight:700;color:#E9C27A">1 файл</p>
+<p style="font-size:26px;color:#C6CDE0">со всеми вашими данными</p>
+</div>
+</div>
+<p style="font-size:30px;line-height:1.4;color:#C6CDE0">Демонстрация и подключение: [контакты]</p>
+<p style="position:absolute;left:128px;bottom:64px;width:600px;font-size:24px;color:#8F9ABB">Спутник · 15</p>
+</section>
+</body></html>

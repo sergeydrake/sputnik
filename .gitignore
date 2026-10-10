@@ -1,0 +1,19 @@
+# окружение и кэши
+.venv/
+__pycache__/
+*.pyc
+
+# личные данные пользователя: память, настройки, отпечаток голоса, журнал
+data/
+
+# веса моделей скачиваются при установке
+models/cosyvoice3/
+
+# промежуточные файлы и большие артефакты
+promo/build/
+voices/cache/
+voices/candidates/
+voices/*.pt
+docs/*.mp4
+dist/
+build/
