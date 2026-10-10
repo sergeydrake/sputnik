@@ -189,6 +189,7 @@ class Brain:
         with self._history_lock:
             dialog, summary, had_messages = self.dialog, self.summary, bool(self.history)
             self.dialog, self.summary, self.history = self._new_dialog_id(), "", []
+        self.tools.forget_routes()
         if had_messages and not self.guest:
             self._background(self._consolidate, dialog, summary, True)
         if wait:
@@ -218,6 +219,7 @@ class Brain:
         from .main import log
 
         self._add("user", text)
+        self.tools.route(text)
         self._buf = ""  # обрывок предыдущего ответа, если его перебили
         with self._history_lock:
             history = [{k: v for k, v in m.items() if k != "id"} for m in self.history]
@@ -225,6 +227,7 @@ class Brain:
         messages = [{"role": "system", "content": self._system()}] + history
 
         answer = ""
+        retried = False
         try:
             for _ in range(config.MAX_TOOL_ROUNDS):
                 content, calls = "", []
@@ -236,11 +239,19 @@ class Brain:
                     answer += piece
                     yield from self._sentences(piece)
                 yield from self._sentences("", flush=True)
+                if not calls and not content.strip() and not retried:
+                    # Пустой ответ: Ollama выбрасывает вызов, который не смогла разобрать, — чаще всего вызов
+                    # инструмента из группы, которую модели не показали. Один раз спрашиваем со всеми группами.
+                    retried = True
+                    self.tools.attach_all()
+                    log("модель", "пустой ответ — спрашиваю ещё раз со всеми инструментами")
+                    continue
                 if not calls:
                     break
                 # Интернет отвечает не сразу: если модель молча ушла за данными — предупредим.
                 if not content.strip() and any(c["function"]["name"] in SLOW for c in calls):
-                    yield random.choice(config.phrase("wait"))
+                    wait = random.choice(config.phrase("wait"))
+                    yield _drop_sir(wait) if self.guest else wait
                 # Вызовы и результаты остаются в истории: иначе модель видит свои прошлые «Записано, сэр»
                 # без вызовов и начинает отвечать так же — не вызывая инструмент.
                 described = [f"{c['function']['name']}({json.dumps(c['function'].get('arguments'), ensure_ascii=False)})"

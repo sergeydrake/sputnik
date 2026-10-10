@@ -35,7 +35,45 @@ def tool(description: str, slow: bool = False, **params: dict):
 
 # Гостю (чужой голос) — только то, что не раскрывает и не меняет личное: память, заметки, напоминания
 # и запуск программ ему недоступны.
-GUEST_TOOLS = {"set_timer", "volume", "media", "weather", "web_search", "read_page", "exchange_rate", "news"}
+GUEST_TOOLS = {"set_timer", "volume", "media", "weather", "web_search", "read_page", "exchange_rate", "news",
+               "more_tools"}
+
+# Описания инструментов занимают контекст модели (17 штук — около 1400 токенов из 4096), поэтому модели
+# показываем только ядро и группы, к которым относится фраза. Группа выбирается по словам фразы и остаётся
+# ещё на STICKY реплик — для уточнений вроде «а завтра?». Если слова не угадали, модель может подключить
+# группу через more_tools; а если она вызвала инструмент, которого не видит, Ollama выбросит вызов и ответ
+# придёт пустым — тогда Brain.ask спрашивает ещё раз со всеми группами.
+CORE = {"remember_fact", "forget_fact", "web_search", "more_tools"}
+STICKY = 2
+_GROUPS = {
+    # группа: (что в ней — для more_tools, инструменты, слова-признаки по началу слова)
+    "time": ("таймеры, напоминания, будильник",
+             {"set_timer", "set_reminder", "list_reminders", "cancel_reminder"},
+             r"таймер|напом|запланир|планы на|расписан|будильн|разбуд|засек|отмен|отлож|не дай забыть|не забыть|минут|секунд|полчаса|полминут|через|завтра в|"
+             r"в \d|утром|вечером"),
+    "notes": ("заметки: записать, прочитать, удалить",
+              {"add_note", "list_notes", "delete_note"},
+              r"замет|запис|запиш|сохрани|мысл|отметь|отметить|список покупок|купить|идея|идею|список дел|мои дела|дела на|сделано|вычеркн|удали"),
+    "pc": ("компьютер: громкость, музыка и видео в плеере, запуск приложений",
+           {"volume", "media", "open_app"},
+           r"громк|потиш|погромч|убав|прибав|шумно|вруби|выруби|тише|громче|звук|музык|трек|песн|пауз|плеер|видео|следующ|предыдущ|включи|выключи|"
+           r"продолж|открой|запусти|приложен|программ|играет"),
+    "web": ("интернет: погода, курсы валют, новости, чтение страниц и GitHub",
+            {"weather", "read_page", "exchange_rate", "news"},
+            r"погод|дожд|снег|температур|градус|прогноз|зонт|холодн|тепло|курс|доллар|евро|юан|валют|рубл|"
+            r"новост|что нового|в мире|творится|происходит|сайт|страниц|ссылк|адрес|гитхаб|github|http|репозитор|прочитай|статья|статью"),
+}
+GROUPS: dict[str, tuple[str, set[str], re.Pattern]] = {
+    name: (about, names, re.compile(rf"\b(?:{words})", re.I)) for name, (about, names, words) in _GROUPS.items()}
+
+
+def groups_for(text: str) -> set[str]:
+    """Группы инструментов, о которых, судя по словам, эта фраза."""
+    return {name for name, (_, _, words) in GROUPS.items() if words.search(text)}
+
+
+def group_of(tool_name: str) -> str | None:
+    return next((name for name, (_, names, _) in GROUPS.items() if tool_name in names), None)
 
 
 class Tools:
@@ -43,22 +81,64 @@ class Tools:
         self.memory = memory
         self.llm = llm  # отдельный запрос к модели: например, выжимка из длинной страницы
         self.allowed = allowed  # None — все инструменты
+        self._recent: list[set[str]] = []  # группы последних реплик, свежие в конце
+        self.active: set[str] = set()  # группы, которые модель видит в этом ответе
+
+    def route(self, text: str):
+        """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
+        self._recent = (self._recent + [groups_for(text)])[-(STICKY + 1):]
+        self.active = set().union(*self._recent)
+
+    def attach(self, group: str):
+        """Подключить группу до конца ответа (и на STICKY следующих реплик)."""
+        if group in GROUPS:
+            self.active.add(group)
+            if self._recent:
+                self._recent[-1].add(group)
+
+    def attach_all(self):
+        for group in GROUPS:
+            self.attach(group)
+
+    def forget_routes(self):
+        """Новый разговор — прошлые темы не тянем."""
+        self._recent, self.active = [], set()
+
+    def visible(self) -> set[str]:
+        names = set(CORE).union(*(GROUPS[g][1] for g in self.active))
+        return names if self.allowed is None else names & self.allowed
 
     @property
     def schemas(self) -> list[dict]:
-        return [schema for name, (_, schema) in _TOOLS.items() if self.allowed is None or name in self.allowed]
+        visible = self.visible()
+        return [schema for name, (_, schema) in _TOOLS.items() if name in visible]
 
     def call(self, name: str, arguments: dict | str) -> str:
         if name not in _TOOLS or (self.allowed is not None and name not in self.allowed):
             return f"Ошибка: инструмента {name} нет."
         if isinstance(arguments, str):
             arguments = json.loads(arguments or "{}")
+        if (group := group_of(name)) and group not in self.active:
+            self.attach(group)  # модель знала инструмент по имени — подключаем его группу на следующий раунд
         try:
             return _TOOLS[name][0](self, **arguments)
         except TypeError as e:
             return f"Ошибка в параметрах: {e}"
         except Exception as e:  # модель должна узнать о сбое и честно сказать о нём
             return f"Ошибка: {e}"
+
+
+@tool("Подключить группу инструментов, если нужного сейчас нет среди доступных. Группы: "
+      + "; ".join(f"{name} — {about}" for name, (about, _, _) in GROUPS.items()) + ".",
+      group={"type": "string", "enum": list(GROUPS)})
+def more_tools(self: Tools, group: str) -> str:
+    if group not in GROUPS:
+        return f"Группы {group} нет."
+    self.attach(group)
+    names = sorted(GROUPS[group][1] if self.allowed is None else GROUPS[group][1] & self.allowed)
+    if not names:
+        return "Эти инструменты сейчас недоступны."
+    return f"Подключено: {', '.join(names)}. Теперь вызови нужный."
 
 
 def _hhmm(ts: float) -> str:
@@ -222,7 +302,7 @@ def volume(self: Tools, action: str, level: int | None = None) -> str:
 
 
 @tool("Управление музыкой и видео, которые уже открыты в плеере или браузере: пауза, продолжить, "
-      "следующий или предыдущий трек, что сейчас играет. Открыть музыкальный сервис этим не получится.",
+      "следующий или предыдущий трек, что сейчас играет. Запустить музыкальное приложение — open_app.",
       action={"type": "string", "enum": ["play", "pause", "toggle", "next", "previous", "status"]})
 def media(self: Tools, action: str) -> str:
     return system.media(action) or "Ни один плеер сейчас не открыт: включить нечего."
@@ -399,3 +479,7 @@ def news(self: Tools, topic: str = "") -> str:
             seen.add(title)
             lines.append(f"- {title}" + (f": {desc[:200]}" if desc else ""))
     return "\n".join(lines[:8])
+
+
+_missing = set(_TOOLS) - CORE - set().union(*(names for _, names, _ in GROUPS.values()))
+assert not _missing, f"инструменты без группы: {_missing}"
