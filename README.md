@@ -1,9 +1,12 @@
 # Спутник — локальный голосовой ассистент
 
 ```
-микрофон (pw-record) → Silero VAD → GigaAM v3 (речь→текст, CPU)
-  → Ollama: T-lite-it-2.1 (GPU) → голос → динамик (pw-play)
+микрофон → Silero VAD → GigaAM v3 (речь→текст, CPU)
+  → Ollama: T-lite-it-2.1 (GPU) → голос → динамик
 ```
+
+Работает на Linux, Windows 10/11 и macOS 12+. Звук на Linux — через PipeWire (pw-record / pw-play,
+подавление эха), на Windows и macOS — через PortAudio (sounddevice).
 
 Всё работает локально, без интернета. Голос — локальный клон CosyVoice 3 (RL-версия) по образцу
 `voices/jarvis.wav` (один раз сгенерирован голосом «Jarvis» из библиотеки ElevenLabs).
@@ -11,13 +14,37 @@
 Руководство пользователя с примерами фраз: [`docs/Спутник — руководство пользователя.pdf`](docs/Спутник%20—%20руководство%20пользователя.pdf)
 (исходник — `docs/guide.html`; пересобрать: `chromium --headless --no-pdf-header-footer --print-to-pdf="docs/Спутник — руководство пользователя.pdf" docs/guide.html`).
 
-## Запуск
+## Установка на Windows и macOS
+
+Установщики собирает GitHub Actions (`.github/workflows/build.yml`): Actions → «Сборка» → Run workflow,
+готовые файлы — в артефактах запуска; тег `v*` (например, `git tag v0.2.0 && git push --tags`) кладёт их в релиз.
+
+- **Windows 10/11** — `Sputnik-Setup-<версия>.exe`. Ставится без прав администратора в `%LOCALAPPDATA%\Sputnik`:
+  Python и библиотеки (окно с ходом установки, несколько минут), Ollama, если её нет, ярлык в «Пуске».
+  Windows предупредит о неизвестном издателе: «Подробнее» → «Выполнить в любом случае».
+- **macOS** — `Sputnik-<версия>.dmg`: перетащить «Спутник» в «Программы» и открыть. Первый раз macOS не даст
+  открыть неподписанную программу: «Системные настройки» → «Конфиденциальность и безопасность» →
+  «Всё равно открыть». Установка идёт в Терминале, программа — в `~/Library/Application Support/Sputnik`.
+
+При первом запуске окно само скачивает модели и показывает прогресс (`sputnik/firstrun.py`):
+T-lite через Ollama (около 5 ГБ), распознавание речи GigaAM (0,9 ГБ), голос. Голос подбирается под железо:
+клон CosyVoice 3 (4,4 ГБ) — с видеокартой NVIDIA от 8 ГБ или на Apple Silicon от 16 ГБ памяти, иначе Piper.
+На Mac с Intel ставится лёгкий набор без torch (для него torch новее 2.2 не выпускается).
+
+Личные данные (память, настройки, отпечаток голоса, журнал `sputnik.log`) — в `%APPDATA%\Sputnik`
+на Windows, `~/Library/Application Support/Sputnik` на macOS, в `data/` проекта на Linux.
+Самопроверка с отчётом для разработчика: `uv run python -m sputnik.selftest` (отчёт — `selftest.txt`
+рядом с журналом).
+
+Что пока работает только на Linux: перебивание голосом (нужно подавление эха PipeWire) — на Windows и
+macOS Спутника перебивают кнопкой или Esc, а пока он говорит, микрофон не слушает. Плеер на Windows
+управляется медиаклавишами (что играет — не узнать), на macOS — только «Музыка» и Spotify.
+
+## Запуск из исходников
 
 ```bash
-uv sync                          # один раз: зависимости
-ollama pull hf.co/t-tech/T-lite-it-2.1-GGUF:Q4_K_M
-ollama create sputnik-tlite -f models/tlite.Modelfile   # один раз: модель с исправленным шаблоном
-# один раз: веса голоса (см. «Клон голоса»)
+uv sync                          # один раз: зависимости (без клона голоса: uv sync --no-group clone)
+# модели скачаются при первом запуске; вручную — см. «Клон голоса» и models/tlite.Modelfile
 
 uv run sputnik                   # голос: «Спутник, сколько времени?»
 uv run sputnik --always          # реагировать на любую речь, без обращения

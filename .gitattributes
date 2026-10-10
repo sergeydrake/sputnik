@@ -1,0 +1,4 @@
+# сценарии Windows — с переводами строк CRLF
+*.cmd text eol=crlf
+*.iss text eol=crlf
+*.sh text eol=lf
