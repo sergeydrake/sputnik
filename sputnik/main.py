@@ -125,6 +125,16 @@ class Assistant:
                 log("система", f"голос {config.TTS_ENGINE} не загрузился ({e}) — переключаюсь на piper")
                 config.TTS_ENGINE = "piper"
                 self.voice = Voice()
+            if config.TTS_ENGINE == "clone" and not self._clone_fast_enough():
+                from . import settings
+
+                log("система", "клон голоса на этом компьютере слишком медленный для разговора — "
+                               "перехожу на Piper (вернуть клон можно в настройках)")
+                settings.save({"tts": "piper"})
+                config.TTS_ENGINE = "piper"
+                self.voice = None
+                _free_gpu()
+                self.voice = Voice()
             from .audio import EC_SINK
 
             if self.echo.start():
@@ -135,6 +145,22 @@ class Assistant:
         log("система", f"загружаю {config.LLM_MODEL} в видеопамять…")
         self.brain.warmup()
         threading.Thread(target=self._reminder_loop, daemon=True).start()
+
+    def _clone_fast_enough(self) -> bool:
+        """Без NVIDIA (Mac, процессор) клон может не успевать: фраза синтезируется дольше, чем звучит.
+        Проверяем на фразе средней длины; с видеокартой NVIDIA не проверяем — там запас большой."""
+        try:
+            import torch
+
+            if torch.cuda.is_available():
+                return True
+        except ImportError:
+            return False
+        t = time.monotonic()
+        audio = self.voice._engine("Проверяю, успеваю ли я говорить без пауз между фразами.")
+        spent, length = time.monotonic() - t, len(audio) / self.voice.rate
+        log("система", f"клон голоса: {spent:.1f} с на {length:.1f} с речи")
+        return spent < length * 0.9
 
     def _show_emotion(self, emotion: str):
         log("лицо", emotion)

@@ -4,8 +4,7 @@
 пропускается, поэтому подготовка идёт заново только для недостающего — например, после смены голоса.
 
 Набор под железо:
-  клон голоса (CosyVoice 3) — если установлен torch и есть NVIDIA от 8 ГБ или Apple Silicon от 16 ГБ памяти;
-  иначе голос Piper. Мозг везде один — T-lite через Ollama.
+  клон голоса (CosyVoice 3) — если установлен torch и есть видеокарта NVIDIA от 8 ГБ; иначе голос Piper. Мозг везде один — T-lite через Ollama.
 """
 
 import importlib.util
@@ -77,7 +76,9 @@ def _ram_gb() -> float:
 
 def voice_for(hw: dict) -> str:
     """clone — клон голоса, piper — лёгкий голос."""
-    if hw["torch"] and (hw["vram_gb"] >= 7.5 or (hw["apple_silicon"] and hw["ram_gb"] >= 15.5)):
+    # На Apple Silicon клон пока работает только на процессоре — в десятки раз медленнее речи
+    # (проверено: 46 с на 3,6 с фразы), поэтому там Piper, пока не перенесём клон на Metal.
+    if hw["torch"] and hw["vram_gb"] >= 7.5:
         return "clone"
     return "piper"
 
