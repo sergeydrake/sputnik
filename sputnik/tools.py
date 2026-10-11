@@ -1,5 +1,5 @@
 """Инструменты, которые LLM вызывает сама (function calling Ollama): таймеры, напоминания, заметки,
-громкость, музыка, приложения.
+громкость, музыка, приложения, окна, система, папки и сайты, буфер обмена.
 
 Каждый инструмент — функция с описанием в формате JSON Schema. Результат — короткий текст для модели:
 она сама перескажет его пользователю словами.
@@ -7,7 +7,11 @@
 
 import json
 import re
+import shutil
+import threading
 import time
+import webbrowser
+from urllib.parse import quote_plus
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
 from typing import Callable
@@ -36,7 +40,7 @@ def tool(description: str, slow: bool = False, **params: dict):
 # Гостю (чужой голос) — только то, что не раскрывает и не меняет личное: память, заметки, напоминания
 # и запуск программ ему недоступны.
 GUEST_TOOLS = {"set_timer", "volume", "media", "weather", "web_search", "read_page", "exchange_rate", "news",
-               "more_tools"}
+               "more_tools", "play_music", "open_place"}
 
 # Описания инструментов занимают контекст модели (17 штук — около 1400 токенов из 4096), поэтому модели
 # показываем только ядро и группы, к которым относится фраза. Группа выбирается по словам фразы и остаётся
@@ -54,10 +58,19 @@ _GROUPS = {
     "notes": ("заметки: записать, прочитать, удалить",
               {"add_note", "list_notes", "delete_note"},
               r"замет|запис|запиш|сохрани|мысл|отметь|отметить|список покупок|купить|идея|идею|список дел|мои дела|дела на|сделано|вычеркн|удали"),
-    "pc": ("компьютер: громкость, музыка и видео в плеере, запуск приложений",
-           {"volume", "media", "open_app"},
+    "pc": ("компьютер: громкость, музыка (в том числе включить песню по названию), запуск приложений, "
+           "папки и сайты",
+           {"volume", "media", "open_app", "play_music", "open_place"},
            r"громк|потиш|погромч|убав|прибав|шумно|вруби|выруби|тише|громче|звук|музык|трек|песн|пауз|плеер|видео|следующ|предыдущ|включи|выключи|"
-           r"продолж|открой|запусти|приложен|программ|играет"),
+           r"продолж|открой|запусти|приложен|программ|играет|поставь|послушать|папк|загрузк|документы|рабочий стол|"
+           r"сайт|ютуб|youtube|найди на|поищи на|вк\b|вконтакте|википеди|кинопоиск|карт|переводчик|почт|"
+           r"[\w-]+\.(?:ru|com|org|net|рф|io)\b"),
+    "system": ("окна, блокировка, сон, выключение и перезагрузка, заряд батареи, место на диске, буфер обмена",
+               {"window", "computer", "clipboard", "dictation"},
+               r"окн|сверн|разверн|закрой|переключ|вернись|рабоч|заблокир|блокир|экран|усып|сон\b|спящ|"
+               r"выключи комп|выключи ноут|выключени|выключай|перезагру|ребут|заряд|батаре|аккумулятор|диск|"
+               r"свободн|места|буфер|скопир|копир|перескажи|переведи|диктов|диктую|диктуй|продикт|надикт|напечатай|"
+               r"печатай|набери|пиши за мной|запиши в окно"),
     "web": ("интернет: погода, курсы валют, новости, чтение страниц и GitHub",
             {"weather", "read_page", "exchange_rate", "news"},
             r"погод|дожд|снег|температур|градус|прогноз|зонт|холодн|тепло|курс|доллар|евро|юан|валют|рубл|"
@@ -83,11 +96,18 @@ class Tools:
         self.allowed = allowed  # None — все инструменты
         self._recent: list[set[str]] = []  # группы последних реплик, свежие в конце
         self.active: set[str] = set()  # группы, которые модель видит в этом ответе
+        self.turn = 0  # номер реплики пользователя
+        self.said = ""  # последняя реплика пользователя: «да» для подтверждения проверяется по ней, а не по модели
+        self.pending: tuple[str, str, int] | None = None  # (что, над чем, номер реплики) ждёт подтверждения
+        self.dictating = False  # речь пользователя печатается в активное окно (см. Assistant.run_voice)
+        self.typed = 0  # сколько фраз напечатано в этой диктовке: между ними нужен пробел
 
     def route(self, text: str):
         """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
         self._recent = (self._recent + [groups_for(text)])[-(STICKY + 1):]
         self.active = set().union(*self._recent)
+        self.turn += 1
+        self.said = text
 
     def attach(self, group: str):
         """Подключить группу до конца ответа (и на STICKY следующих реплик)."""
@@ -103,6 +123,8 @@ class Tools:
     def forget_routes(self):
         """Новый разговор — прошлые темы не тянем."""
         self._recent, self.active = [], set()
+        self.pending = None
+        self.dictating = False
 
     def visible(self) -> set[str]:
         names = set(CORE).union(*(GROUPS[g][1] for g in self.active))
@@ -343,6 +365,374 @@ def open_app(self: Tools, name: str) -> str:
     return f"Запускаю {apps[app_id][0]}."
 
 
+# --- подтверждение опасного: выключить, перезагрузить, закрыть окно ---
+
+_YES = re.compile(r"^\W*(да|ага|угу|конечно|точно|давай|подтверждаю|выключай|перезагружай|закрывай|верно|"
+                  r"так точно|ну да|да,|yes)\b", re.I)
+
+
+def _confirm(self: Tools, what: str, target: str, question: str) -> str | None:
+    """None — можно выполнять: пользователь уже ответил «да» на этот вопрос. Иначе — текст для модели.
+
+    Решает код, а не модель: «да» должно прозвучать в следующей реплике пользователя после вопроса."""
+    p = self.pending
+    if p and p[0] == what and p[1] == target and self.turn == p[2] + 1 and _YES.search(self.said):
+        self.pending = None
+        return None
+    self.pending = (what, target, self.turn)
+    return (f"Не выполнено: нужно подтверждение. Задай пользователю дословно вопрос «{question}» и ничего больше. "
+            f"Если он ответит «да», вызови этот инструмент ещё раз с теми же параметрами.")
+
+
+# --- окна ---
+
+# Как люди называют программы, а как они называются в системе (заголовок окна или имя программы)
+_WINDOW_ALIASES = {
+    "браузер": "browser chrome chromium firefox yandex edge safari opera vivaldi brave",
+    "интернет": "browser chrome chromium firefox yandex edge safari opera",
+    "терминал": "terminal konsole iterm alacritty kitty powershell cmd",
+    "консол": "terminal konsole powershell cmd",
+    "файл": "nautilus explorer finder dolphin thunar files",
+    "проводник": "explorer nautilus finder",
+    "телеграм": "telegram", "ватсап": "whatsapp", "дискорд": "discord", "скайп": "skype", "зум": "zoom",
+    "почт": "thunderbird outlook mail", "музык": "spotify music rhythmbox yandex music", "спотифай": "spotify",
+    "калькулятор": "calculator calc", "блокнот": "notepad gedit text editor textedit", "ворд": "word writer",
+    "эксель": "excel calc", "код": "code", "вс код": "code", "стим": "steam", "обс": "obs", "плеер": "vlc player mpv",
+    "настройк": "settings control center параметры", "спутник": "sputnik спутник",
+}
+
+
+def _window_names(w: dict) -> str:
+    return f"{w['title']} {w['app']}".lower().replace("-", " ").replace(".", " ")
+
+
+def _find_window(name: str, wins: list[dict]) -> dict | None:
+    wanted = name.strip().lower()
+    words = {wanted, wanted.translate(_TRANSLIT)}
+    for stem, alias in _WINDOW_ALIASES.items():
+        if stem in wanted:
+            words.update(alias.split())
+    best, score = None, 0.0
+    for w in wins:
+        hay = _window_names(w)
+        s = max((1.0 if word in hay else max((SequenceMatcher(None, word, h).ratio() for h in hay.split()), default=0)
+                 for word in words), default=0)
+        if s > score:
+            best, score = w, s
+    return best if score >= 0.8 else None
+
+
+def _own(w: dict) -> bool:
+    import os
+
+    return w["pid"] == os.getpid() or "sputnik" in w["app"].lower()
+
+
+def _target(wins: list[dict]) -> dict | None:
+    """Окно, о котором речь, если названия нет: активное, но не окно самого Спутника — тогда то, что под ним."""
+    others = [w for w in wins if not _own(w)]
+    return next((w for w in others if w["active"]), others[0] if others else None)
+
+
+def _title(w: dict) -> str:
+    title = re.sub(r"[‎⁨⁩]", "", w["title"]).strip()
+    return f"«{title[:60]}»" + (f" ({w['app']})" if w["app"] and w["app"].lower() not in title.lower() else "")
+
+
+@tool("Окна программ на компьютере: list — список, activate — переключиться на окно, minimize — свернуть, "
+      "maximize — развернуть на весь экран, restore — вернуть обычный размер, close — закрыть, "
+      "show_desktop — свернуть все окна. Без name — текущее окно.",
+      action={"type": "string", "enum": ["list", "activate", "minimize", "maximize", "restore", "close",
+                                         "show_desktop"]},
+      name={"type": "string", "description": "Программа или окно, как сказал пользователь («браузер», "
+                                             "«телеграм»)", "optional": True})
+def window(self: Tools, action: str, name: str = "") -> str:
+    if action == "show_desktop":
+        system.show_desktop()
+        return "Все окна свёрнуты, виден рабочий стол."
+    wins = system.windows()
+    if action == "list":
+        return "Открытые окна: " + "; ".join(_title(w) for w in wins if not _own(w)) if wins else "Открытых окон нет."
+    w = _find_window(name, wins) if name else _target(wins)
+    if not w:
+        if name:
+            return (f"Окна «{name}» нет. Открыты: " + "; ".join(_title(x) for x in wins if not _own(x))
+                    + ". Если программа не запущена — open_app.")
+        return "Открытых окон нет."
+    if action == "close":
+        if _own(w):
+            return "Своё окно Спутник не закрывает: это делает пользователь сам."
+        spoken = re.sub(r"[\u200e\u2068\u2069]", "", w["title"]).split(" — ")[0].strip()[:50] or w["app"]
+        if (ask := _confirm(self, "close", str(w["id"]), f"Мне закрыть окно «{spoken}»?")):
+            return ask
+    system.window_do(w["id"], action)
+    done = {"activate": "Переключился на", "minimize": "Свернул", "maximize": "Развернул", "restore": "Восстановил",
+            "close": "Закрыл"}[action]
+    note = " Если в нём было несохранённое, программа сама спросит, сохранить ли." if action == "close" else ""
+    return f"{done} окно {_title(w)}.{note}"
+
+
+# --- система: блокировка, сон, выключение, батарея, диск ---
+
+_shutdown: dict = {}  # {"timer": threading.Timer, "action": ..., "at": time} — одно на всю программу
+_POWER = {"shutdown": "выключение", "restart": "перезагрузка"}
+
+
+@tool("Компьютер: заблокировать экран (lock), усыпить (sleep), выключить (shutdown) или перезагрузить (restart) — "
+      "через minutes минут (по умолчанию 1), отменить выключение (cancel), заряд батареи (battery), "
+      "свободное место на диске (disk).",
+      action={"type": "string", "enum": ["lock", "sleep", "shutdown", "restart", "cancel", "battery", "disk"]},
+      minutes={"type": "number", "description": "Для shutdown/restart: через сколько минут", "optional": True})
+def computer(self: Tools, action: str, minutes: float = 1) -> str:
+    if action == "lock":
+        system.lock_screen()
+        return "Экран заблокирован."
+    if action == "sleep":
+        threading.Timer(3, system.suspend).start()  # успеть сказать ответ
+        return "Через три секунды компьютер уснёт."
+    if action == "battery":
+        bat = system.battery()
+        if not bat:
+            return "Батареи нет: компьютер работает от сети."
+        return f"Заряд {bat[0]}%, " + ("заряжается или подключён к сети." if bat[1] else "работает от батареи.")
+    if action == "disk":
+        from pathlib import Path
+
+        usage = shutil.disk_usage(Path.home())
+        return (f"Свободно {usage.free / 2**30:.0f} ГБ из {usage.total / 2**30:.0f} ГБ "
+                f"(занято {usage.used / usage.total:.0%}).")
+    if action == "cancel":
+        if not _shutdown:
+            return "Выключение не запланировано, отменять нечего."
+        _shutdown.pop("timer").cancel()
+        what = _POWER[_shutdown.pop("action")]
+        _shutdown.clear()
+        return f"{what.capitalize()} отменено."
+    minutes = max(0.5, float(minutes or 1))
+    word = "Мне выключить" if action == "shutdown" else "Мне перезагрузить"
+    when = _after(int(minutes * 60))
+    if (ask := _confirm(self, action, str(minutes), f"{word} компьютер {when}?")):
+        return ask
+    if _shutdown:
+        _shutdown.pop("timer").cancel()
+    timer = threading.Timer(minutes * 60, system.power, args=(action,))
+    timer.daemon = True
+    timer.start()
+    _shutdown.update(timer=timer, action=action, at=time.time() + minutes * 60)
+    return (f"{_POWER[action].capitalize()} {when}. Скажи пользователю, что отменить можно словами "
+            f"«отмени выключение». Несохранённое в программах лучше сохранить.")
+
+
+def _after(seconds: int) -> str:
+    """«через минуту», «через две минуты», «через одну минуту тридцать секунд»."""
+    if seconds == 60:
+        return "через минуту"
+    words = _duration_words(seconds)
+    for nom, acc in (("одна минута", "одну минуту"), ("одна секунда", "одну секунду"), ("минута", "минуту"),
+                     ("секунда", "секунду")):
+        words = re.sub(rf"\b{nom}\b", acc, words)
+    return f"через {words}"
+
+
+# --- папки и сайты ---
+
+_FOLDERS = {"домашн": "home", "дом": "home", "рабоч": "desktop", "документ": "documents", "загрузк": "downloads",
+            "скачан": "downloads", "музык": "music", "картинк": "pictures", "изображен": "pictures",
+            "фото": "pictures", "видео": "videos", "фильм": "videos"}
+
+# сайт: (адрес, адрес поиска с {q} или None)
+_SITES = {
+    "ютуб": ("https://www.youtube.com", "https://www.youtube.com/results?search_query={q}"),
+    "youtube": ("https://www.youtube.com", "https://www.youtube.com/results?search_query={q}"),
+    "яндекс": ("https://ya.ru", "https://ya.ru/search/?text={q}"),
+    "гугл": ("https://www.google.com", "https://www.google.com/search?q={q}"),
+    "вк": ("https://vk.com", "https://vk.com/search?c%5Bq%5D={q}"),
+    "вконтакте": ("https://vk.com", "https://vk.com/search?c%5Bq%5D={q}"),
+    "википеди": ("https://ru.wikipedia.org", "https://ru.wikipedia.org/w/index.php?search={q}"),
+    "гитхаб": ("https://github.com", "https://github.com/search?q={q}"),
+    "github": ("https://github.com", "https://github.com/search?q={q}"),
+    "кинопоиск": ("https://www.kinopoisk.ru", "https://www.kinopoisk.ru/index.php?kp_query={q}"),
+    "авито": ("https://www.avito.ru", "https://www.avito.ru/rossiya?q={q}"),
+    "озон": ("https://www.ozon.ru", "https://www.ozon.ru/search/?text={q}"),
+    "вайлдберриз": ("https://www.wildberries.ru", "https://www.wildberries.ru/catalog/0/search.aspx?search={q}"),
+    "маркет": ("https://market.yandex.ru", "https://market.yandex.ru/search?text={q}"),
+    "карт": ("https://yandex.ru/maps", "https://yandex.ru/maps/?text={q}"),
+    "переводчик": ("https://translate.yandex.ru", "https://translate.yandex.ru/?text={q}"),
+    "яндекс почт": ("https://mail.yandex.ru", None),
+    "почт": ("https://mail.yandex.ru", None),
+    "gmail": ("https://mail.google.com", None),
+    "госуслуг": ("https://www.gosuslugi.ru", None),
+    "хабр": ("https://habr.com", "https://habr.com/ru/search/?q={q}"),
+    "яндекс музык": ("https://music.yandex.ru", "https://music.yandex.ru/search?text={q}"),
+}
+
+
+def _open_url(url: str):
+    system.open_path(url)  # браузер по умолчанию; webbrowser на Linux иногда выбирает не тот
+
+
+@tool("Открыть папку (загрузки, документы, рабочий стол, музыка, картинки, видео, домашняя) или сайт "
+      "(ютуб, вк, яндекс, википедия, кинопоиск, карты, почта, озон… или адрес вида habr.com) в браузере; "
+      "query — что найти на этом сайте. Песню или музыку включает play_music.",
+      target={"type": "string", "description": "Папка или сайт, как сказал пользователь"},
+      query={"type": "string", "description": "Что найти на сайте, если пользователь просил", "optional": True})
+def open_place(self: Tools, target: str, query: str = "") -> str:
+    t = target.strip().lower()
+    if not query:
+        for stem, kind in _FOLDERS.items():
+            if t.startswith(stem) or f" {stem}" in f" {t}":
+                if self.allowed is not None:
+                    return "Папки компьютера открывает только владелец."
+                path = system.user_dir(kind)
+                system.open_path(str(path))
+                return f"Открыл папку {path.name or path}."
+    site = next((v for k, v in sorted(_SITES.items(), key=lambda kv: -len(kv[0])) if k in t), None)
+    if not site and (m := re.search(r"[\w.-]+\.[a-zа-я]{2,}(?:/\S*)?", t)):
+        url = m.group(0)
+        site = (url if url.startswith("http") else f"https://{url}", None)
+    if not site:
+        return (f"Не знаю, что открыть по «{target}». Папки: загрузки, документы, рабочий стол, музыка, картинки, "
+                f"видео. Сайты: {', '.join(k for k in _SITES if k.isalpha())} или адрес.")
+    home, search = site
+    if query and search:
+        _open_url(search.format(q=quote_plus(query)))
+        return f"Открыл поиск «{query}» на сайте {home.split('//')[1]}."
+    _open_url(home)
+    return f"Открыл {home.split('//')[1]}" + (" (искать на этом сайте не умею, открыл главную)." if query else ".")
+
+
+# --- музыка по названию: первый подходящий ролик YouTube ---
+
+_MUSIC_WORDS = re.compile(r"музык|песн|альбом|сборник|плейлист|mix|микс|джаз|рок|рэп|классик|саундтрек|"
+                          r"концерт|хиты|лучшее|official|клип|song|music", re.I)
+
+@tool("Включить песню, исполнителя, альбом или музыку по настроению по названию: находит на YouTube и открывает "
+      "в браузере, музыка начинает играть. Пауза и следующий трек потом — media.", slow=True,
+      query={"type": "string", "description": "Что включить: «Кино Группа крови», «спокойный джаз»"})
+def play_music(self: Tools, query: str) -> str:
+    # Без уточнения YouTube на имя исполнителя («Шаман») часто находит не музыку, а одноимённые передачи
+    search = query if _MUSIC_WORDS.search(query) else f"{query} песня"
+    page = web.client.get("https://www.youtube.com/results", params={"search_query": search},
+                          headers={"Accept-Language": "ru-RU,ru;q=0.9"}).text
+    m = re.search(r'"videoRenderer":\{"videoId":"([\w-]{11})".*?"title":\{"runs":\[\{"text":"((?:[^"\\]|\\.)*)"',
+                  page, re.S)
+    if not m:
+        _open_url(f"https://www.youtube.com/results?search_query={quote_plus(query)}")
+        return f"Готового ролика не нашёл, открыл поиск «{query}» на YouTube — выбрать придётся вручную."
+    title = json.loads(f'"{m.group(2)}"')
+    _open_url(f"https://www.youtube.com/watch?v={m.group(1)}")
+    return (f"Открыл в браузере YouTube: «{title}». Музыка начнёт играть через несколько секунд — так и скажи, "
+            f"не говори, что уже играет.")
+
+
+# --- буфер обмена ---
+
+_CLIP_SHORT = 1500  # столько знаков отдаём модели целиком; длинное — выжимкой, как страницу
+
+
+@tool("Буфер обмена: read — прочитать то, что пользователь скопировал («скопированное», «что я скопировал», "
+      "«из буфера»), чтобы прочитать вслух, пересказать, перевести или ответить на вопрос; write — скопировать текст.",
+      action={"type": "string", "enum": ["read", "write"]},
+      question={"type": "string", "description": "Для read: что нужно сделать со скопированным", "optional": True},
+      text={"type": "string", "description": "Для write: что скопировать", "optional": True})
+def clipboard(self: Tools, action: str, question: str = "", text: str = "") -> str:
+    if action == "write":
+        if not text:
+            return "Ошибка: для write нужен text."
+        system.clipboard_set(text)
+        return "Скопировано в буфер обмена."
+    content = system.clipboard_get().strip()
+    if not content:
+        return "Буфер обмена пуст (или в нём не текст, а картинка)."
+    if len(content) <= _CLIP_SHORT:
+        return f"В буфере обмена ({len(content)} знаков):\n{content}"
+    # «перескажи» или «переведи» — не вопрос к тексту: из кусков выжимаем главное, а дальше модель сделает остальное
+    task = "главное содержание этого текста" + (f" (пользователь просит: {question})" if question else "")
+    return _digest("", content, task, self.llm, source="Скопированный текст")
+
+
+# --- диктовка: печатать в активное окно через буфер обмена ---
+
+_TERMINALS = re.compile(r"terminal|konsole|kitty|alacritty|xterm|tilix|terminator|wezterm|iterm", re.I)
+
+
+_clip_lock = threading.Lock()
+_clip_restore: dict = {}  # {"timer", "saved"}: исходный буфер вернём после последней вставки серии
+
+
+def _typing_window() -> dict | None:
+    """Окно, куда печатать: активное, а если активно окно Спутника — то, что под ним (его и активируем)."""
+    wins = system.windows()
+    active = next((w for w in wins if w["active"]), None)
+    if active and not _own(active):
+        return active
+    target = _target(wins)
+    if not target:
+        raise RuntimeError("нет окна, куда печатать")
+    system.window_do(target["id"], "activate")
+    time.sleep(0.4)
+    return target
+
+
+def type_text(text: str) -> str:
+    """Вставить текст в активное окно. Что было в буфере обмена, возвращаем на место."""
+    active = _typing_window()
+    with _clip_lock:
+        if "timer" in _clip_restore:
+            _clip_restore.pop("timer").cancel()  # серия вставок: исходный буфер уже сохранён
+        else:
+            try:
+                _clip_restore["saved"] = system.clipboard_get()
+            except Exception:
+                _clip_restore["saved"] = None
+        system.clipboard_set(text)
+        time.sleep(0.15)  # буфер должен успеть смениться до нажатия
+        system.paste(terminal=bool(active and _TERMINALS.search(active["app"])))
+        # программа забирает вставку не мгновенно: старый буфер вернём чуть позже
+        timer = threading.Timer(1.0, lambda: _restore_clipboard(timer))
+        timer.daemon = True
+        _clip_restore["timer"] = timer
+        timer.start()
+    return _title(active) if active else "активное окно"
+
+
+def _restore_clipboard(timer):
+    with _clip_lock:
+        if _clip_restore.get("timer") is not timer:
+            return  # пока ждали, началась новая вставка — вернём после неё
+        _clip_restore.pop("timer")
+        saved = _clip_restore.pop("saved", None)
+        if saved:
+            system.clipboard_set(saved)
+
+
+@tool("Диктовка в активное окно (документ, письмо, сообщение): start — пользователь хочет диктовать («диктую», "
+      "«продиктую письмо»), дальше всё сказанное печатается, пока он не скажет «конец диктовки»; "
+      "type — один раз напечатать text («напечатай …»). Сам ничего не отправляет.",
+      action={"type": "string", "enum": ["start", "type"]},
+      text={"type": "string", "description": "Для type: что напечатать, дословно", "optional": True},
+      window={"type": "string", "description": "В какую программу печатать, если пользователь назвал "
+                                               "(«телеграм», «ворд»)", "optional": True})
+def dictation(self: Tools, action: str, text: str = "", window: str = "") -> str:
+    if window:
+        w = _find_window(window, system.windows())
+        if not w:
+            return f"Окна «{window}» нет — пусть пользователь откроет его (или open_app) и повторит."
+        system.window_do(w["id"], "activate")
+        time.sleep(0.4)
+    if action == "type":
+        if not text:
+            return "Ошибка: для type нужен text."
+        return f"Напечатал в окно {type_text(text)}. Ничего не отправлено — отправляет пользователь сам."
+    try:
+        active = _typing_window()
+    except RuntimeError as e:
+        return f"Диктовка не включена: {e}."
+    self.dictating, self.typed = True, 0
+    return ("Диктовка включена: дальше всё сказанное печатается в " + (_title(active) if active else "активное окно")
+            + ". Скажи коротко «Диктуйте» и больше ничего. Закончить — «конец диктовки». Отправляет пользователь сам.")
+
+
 # --- интернет ---
 
 _WEATHER = {0: "ясно", 1: "преимущественно ясно", 2: "переменная облачность", 3: "пасмурно", 45: "туман",
@@ -392,7 +782,7 @@ def web_search(self: Tools, query: str) -> str:
     return "\n".join(f"{i}. {r['title']} — {r['snippet']} ({r['url']})" for i, r in enumerate(results, 1))
 
 
-_READ_PROMPT = """Ниже — текст {part}веб-страницы «{title}».
+_READ_PROMPT = """Ниже — текст {part}{what}.
 Задача пользователя: {question}
 
 Выпиши из текста всё, что нужно для ответа на эту задачу, коротко и по делу, по-русски, до {limit} слов.
@@ -411,20 +801,26 @@ def read_page(self: Tools, url: str, question: str) -> str:
     title, text = web.fetch_text(url)
     if not text.strip():
         return "На странице нет текста, который можно прочитать."
-    # Страница не помещается в контекст целиком: читаем кусками и выжимаем из каждого нужное.
+    return _digest(title, text, question, self.llm)
+
+
+def _digest(title: str, text: str, question: str, llm: Callable[[str], str], source: str = "") -> str:
+    """Длинный текст не помещается в контекст целиком: читаем кусками и выжимаем из каждого нужное."""
     size, max_parts = 6000, 4
     parts = [text[i:i + size] for i in range(0, len(text), size)][:max_parts]
     found = []
     for n, part in enumerate(parts, 1):
         label = f"части {n} из {len(parts)} " if len(parts) > 1 else ""
-        answer = self.llm(_READ_PROMPT.format(part=label, title=title, question=question, text=part,
-                                              limit=150 if len(parts) > 1 else 250)).strip()
+        what = "скопированного пользователем текста" if source else f"веб-страницы «{title}»"
+        answer = llm(_READ_PROMPT.format(part=label, what=what, question=question, text=part,
+                                         limit=150 if len(parts) > 1 else 250)).strip()
         if answer and not answer.upper().startswith("НЕТ"):
             found.append(answer)
-    tail = " (страница длинная, прочитано только начало)" if len(text) > size * max_parts else ""
+    tail = " (текст длинный, прочитано только начало)" if len(text) > size * max_parts else ""
+    source = source or f"Страница «{title}»"
     if not found:
-        return f"На странице «{title}» ответа на вопрос не нашлось{tail}."
-    return f"Страница «{title}»{tail}:\n" + "\n".join(found)
+        return f"{source}: ответа на вопрос не нашлось{tail}."
+    return f"{source}{tail}:\n" + "\n".join(found)
 
 
 @tool("Официальные курсы валют ЦБ РФ на сегодня.", slow=True,

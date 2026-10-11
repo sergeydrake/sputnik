@@ -1,13 +1,18 @@
-"""Linux (GNOME, PipeWire): громкость через wpctl, плееры через MPRIS (gdbus), приложения из .desktop."""
+"""Linux (GNOME, PipeWire): громкость через wpctl, плееры через MPRIS (gdbus), приложения из .desktop,
+окна — через X11 (python-xlib, протокол EWMH), система — loginctl/systemctl."""
 
 import configparser
 import gettext
+import os
 import re
+import shutil
 import subprocess
 import time
 from pathlib import Path
 
-__all__ = ["documents_dir", "volume_get", "volume_set", "volume_step", "volume_mute", "media", "apps", "launch"]
+__all__ = ["documents_dir", "volume_get", "volume_set", "volume_step", "volume_mute", "media", "apps", "launch",
+           "user_dir", "open_path", "windows", "window_do", "show_desktop", "lock_screen", "suspend", "power",
+           "battery", "clipboard_get", "clipboard_set", "paste"]
 
 
 def documents_dir() -> Path:
@@ -137,3 +142,189 @@ def apps() -> dict[str, list[str]]:
 def launch(app_id: str):
     subprocess.Popen(["gtk-launch", app_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
+
+
+# --- папки ---
+
+_XDG = {"home": None, "desktop": "DESKTOP", "documents": "DOCUMENTS", "downloads": "DOWNLOAD", "music": "MUSIC",
+        "pictures": "PICTURES", "videos": "VIDEOS"}
+
+
+def user_dir(kind: str) -> Path:
+    """Папка пользователя по названию: home, desktop, documents, downloads, music, pictures, videos."""
+    if not _XDG.get(kind):
+        return Path.home()
+    try:
+        out = subprocess.run(["xdg-user-dir", _XDG[kind]], capture_output=True, text=True, timeout=2).stdout.strip()
+        if out:
+            return Path(out)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return Path.home()
+
+
+def open_path(target: str):
+    """Открыть папку, файл или адрес в программе по умолчанию."""
+    subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     start_new_session=True)
+
+
+# --- окна (X11; в сеансе Wayland окна чужих программ недоступны) ---
+
+_x = None
+
+
+def _display():
+    global _x
+    if _x is None:
+        if os.environ.get("XDG_SESSION_TYPE") == "wayland" or not os.environ.get("DISPLAY"):
+            raise RuntimeError("управлять окнами можно только в сеансе X11, а сейчас Wayland")
+        from Xlib import display
+
+        _x = display.Display()
+    return _x
+
+
+def _atom(name: str) -> int:
+    return _display().intern_atom(name)
+
+
+def _prop(win, name: str, kind=None):
+    from Xlib import X
+
+    try:
+        p = win.get_full_property(_atom(name), kind if kind is not None else X.AnyPropertyType)
+    except Exception:  # окно успело закрыться
+        return None
+    return p.value if p else None
+
+
+def _send(win, message: str, data: list[int]):
+    """Клиентское сообщение оконному менеджеру (EWMH): так просят активировать, свернуть, закрыть."""
+    from Xlib import X
+    from Xlib.protocol import event
+
+    d = _display()
+    root = d.screen().root
+    ev = event.ClientMessage(window=win, client_type=_atom(message), data=(32, (data + [0] * 5)[:5]))
+    root.send_event(ev, event_mask=X.SubstructureRedirectMask | X.SubstructureNotifyMask)
+    d.flush()
+
+
+def windows() -> list[dict]:
+    """Обычные окна программ: id, заголовок, программа, pid, активно ли. Сверху — последние активные."""
+    d = _display()
+    root = d.screen().root
+    active = (_prop(root, "_NET_ACTIVE_WINDOW") or [0])[0]
+    normal = _atom("_NET_WM_WINDOW_TYPE_NORMAL")
+    skip = _atom("_NET_WM_STATE_SKIP_TASKBAR")
+    found = []
+    for wid in reversed(list(_prop(root, "_NET_CLIENT_LIST_STACKING") or [])):
+        win = d.create_resource_object("window", wid)
+        types = list(_prop(win, "_NET_WM_WINDOW_TYPE") or [normal])
+        if normal not in types or skip in list(_prop(win, "_NET_WM_STATE") or []):
+            continue
+        name = _prop(win, "_NET_WM_NAME", _atom("UTF8_STRING"))
+        try:
+            cls = win.get_wm_class() or ("", "")
+        except Exception:
+            cls = ("", "")
+        found.append({"id": wid, "title": name.decode("utf-8", "replace") if name else "",
+                      "app": cls[0] or cls[1] or "", "pid": (_prop(win, "_NET_WM_PID") or [0])[0],
+                      "active": wid == active})
+    return found
+
+
+def window_do(wid: int, action: str):
+    """activate | minimize | maximize | restore | close."""
+    win = _display().create_resource_object("window", wid)
+    if action == "activate":
+        _send(win, "_NET_ACTIVE_WINDOW", [2, 0])  # 2 — просьба от пользователя, а не от программы
+    elif action == "minimize":
+        _send(win, "WM_CHANGE_STATE", [3])  # IconicState
+    elif action in ("maximize", "restore"):
+        vert, horz = _atom("_NET_WM_STATE_MAXIMIZED_VERT"), _atom("_NET_WM_STATE_MAXIMIZED_HORZ")
+        _send(win, "_NET_WM_STATE", [1 if action == "maximize" else 0, vert, horz, 2])
+        if action == "maximize":
+            _send(win, "_NET_ACTIVE_WINDOW", [2, 0])
+    elif action == "close":
+        _send(win, "_NET_CLOSE_WINDOW", [0, 2])
+    else:
+        raise ValueError(action)
+
+
+def show_desktop(show: bool = True):
+    _send(_display().screen().root, "_NET_SHOWING_DESKTOP", [1 if show else 0])
+
+
+# --- система ---
+
+def lock_screen():
+    if subprocess.run(["loginctl", "lock-session"], capture_output=True, timeout=5).returncode != 0:
+        _gdbus("--dest", "org.gnome.ScreenSaver", "--object-path", "/org/gnome/ScreenSaver",
+               "--method", "org.gnome.ScreenSaver.Lock")
+
+
+def suspend():
+    subprocess.run(["systemctl", "suspend"], check=True, capture_output=True, timeout=10)
+
+
+def power(action: str):
+    """shutdown | restart — сразу, без вопросов (переспрашивает вызывающий)."""
+    subprocess.run(["systemctl", "poweroff" if action == "shutdown" else "reboot"], check=True,
+                   capture_output=True, timeout=10)
+
+
+def battery() -> tuple[int, bool] | None:
+    """(заряд в процентах, заряжается) или None, если батареи нет."""
+    for bat in sorted(Path("/sys/class/power_supply").glob("BAT*")):
+        try:
+            level = int((bat / "capacity").read_text())
+            status = (bat / "status").read_text().strip()
+        except (OSError, ValueError):
+            continue
+        # «Not charging» — подключён к сети, но заряд держится (ограничение заряда батареи)
+        on_ac = any((ac / "online").read_text().strip() == "1"
+                    for ac in Path("/sys/class/power_supply").glob("A*") if (ac / "online").exists())
+        return level, on_ac or status in ("Charging", "Full", "Not charging")
+    return None
+
+
+# --- буфер обмена ---
+
+def _clip_cmd(write: bool) -> list[str]:
+    if os.environ.get("XDG_SESSION_TYPE") == "wayland" and shutil.which("wl-paste"):
+        return ["wl-copy"] if write else ["wl-paste", "--no-newline"]
+    if shutil.which("xclip"):
+        return ["xclip", "-selection", "clipboard"] + ([] if write else ["-o"])
+    if shutil.which("xsel"):
+        return ["xsel", "--clipboard", "--input" if write else "--output"]
+    raise RuntimeError("для буфера обмена нужна программа xclip (sudo apt install xclip)")
+
+
+def clipboard_get() -> str:
+    out = subprocess.run(_clip_cmd(False), capture_output=True, timeout=5)
+    return out.stdout.decode("utf-8", "replace")
+
+
+def clipboard_set(text: str):
+    # xclip остаётся в фоне и отдаёт текст, пока его не заменят: не ждём его завершения
+    proc = subprocess.Popen(_clip_cmd(True), stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL, start_new_session=True)
+    proc.stdin.write(text.encode("utf-8"))
+    proc.stdin.close()
+
+
+def paste(terminal: bool = False):
+    """Нажать «вставить» в активном окне: Ctrl+V, в терминале — Ctrl+Shift+V (через расширение XTest)."""
+    from Xlib import X, XK
+    from Xlib.ext import xtest
+
+    d = _display()
+    keys = ["Control_L"] + (["Shift_L"] if terminal else []) + ["v"]
+    codes = [d.keysym_to_keycode(XK.string_to_keysym(k)) for k in keys]
+    for code in codes:
+        xtest.fake_input(d, X.KeyPress, code)
+    for code in reversed(codes):
+        xtest.fake_input(d, X.KeyRelease, code)
+    d.sync()

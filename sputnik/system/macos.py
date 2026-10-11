@@ -1,11 +1,15 @@
-"""macOS: громкость и плееры (Музыка, Spotify) через AppleScript, приложения из папок Applications."""
+"""macOS: громкость и плееры (Музыка, Spotify) через AppleScript, приложения из папок Applications,
+окна — через System Events (нужно разрешение «Универсальный доступ»), система — pmset."""
 
+import os
 import plistlib
 import re
 import subprocess
 from pathlib import Path
 
-__all__ = ["documents_dir", "volume_get", "volume_set", "volume_step", "volume_mute", "media", "apps", "launch"]
+__all__ = ["documents_dir", "volume_get", "volume_set", "volume_step", "volume_mute", "media", "apps", "launch",
+           "user_dir", "open_path", "windows", "window_do", "show_desktop", "lock_screen", "suspend", "power",
+           "battery", "clipboard_get", "clipboard_set", "paste"]
 
 
 def documents_dir() -> Path:
@@ -109,3 +113,106 @@ def apps() -> dict[str, list[str]]:
 
 def launch(app_id: str):
     subprocess.Popen(["open", "-a", app_id], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# --- папки ---
+
+_DIRS = {"desktop": "Desktop", "documents": "Documents", "downloads": "Downloads", "music": "Music",
+         "pictures": "Pictures", "videos": "Movies"}
+
+
+def user_dir(kind: str) -> Path:
+    return Path.home() / _DIRS[kind] if kind in _DIRS else Path.home()
+
+
+def open_path(target: str):
+    subprocess.Popen(["open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+# --- окна: на macOS окна принадлежат приложениям, поэтому работаем с приложениями ---
+
+_ACCESS = ("Нет разрешения управлять окнами: «Системные настройки» → «Конфиденциальность и безопасность» → "
+           "«Универсальный доступ» — включите там Спутника (или Терминал)")
+
+
+def _osa_ui(script: str) -> str:
+    try:
+        return _osa(script)
+    except subprocess.CalledProcessError as e:
+        if "-1719" in (e.stderr or "") or "-25211" in (e.stderr or "") or "assistive" in (e.stderr or ""):
+            raise RuntimeError(_ACCESS) from None
+        raise
+
+
+def windows() -> list[dict]:
+    """Видимые приложения с окнами; id — имя процесса. Первым — активное."""
+    out = _osa_ui('tell application "System Events" to get {name, frontmost} of '
+                  '(every process whose background only is false and visible is true)')
+    parts = [p.strip() for p in out.split(",")]
+    half = len(parts) // 2
+    names, front = parts[:half], parts[half:]
+    found = [{"id": n, "title": n, "app": n, "pid": 0, "active": f == "true"} for n, f in zip(names, front)]
+    return sorted(found, key=lambda w: not w["active"])
+
+
+def window_do(wid: str, action: str):
+    proc = f'process "{wid}"'
+    if action == "activate":
+        _osa(f'tell application "System Events" to set frontmost of {proc} to true')
+    elif action == "minimize":
+        _osa_ui(f'tell application "System Events" to tell {proc} to '
+                f'set value of attribute "AXMinimized" of window 1 to true')
+    elif action == "maximize":
+        _osa_ui(f'tell application "System Events" to tell {proc} to '
+                f'set value of attribute "AXFullScreen" of window 1 to true')
+    elif action == "restore":
+        _osa_ui(f'tell application "System Events" to tell {proc} to '
+                f'set value of attribute "AXFullScreen" of window 1 to false')
+    elif action == "close":
+        _osa_ui(f'tell application "System Events" to tell {proc} to click button 1 of window 1')
+    else:
+        raise ValueError(action)
+
+
+def show_desktop(show: bool = True):
+    _osa_ui('tell application "System Events" to set visible of '
+            '(every process whose visible is true and frontmost is false) to false')
+
+
+# --- система ---
+
+def lock_screen():
+    subprocess.run(["pmset", "displaysleepnow"], check=True, timeout=5)
+
+
+def suspend():
+    subprocess.run(["pmset", "sleepnow"], check=True, timeout=5)
+
+
+def power(action: str):
+    _osa(f'tell application "System Events" to {"shut down" if action == "shutdown" else "restart"}')
+
+
+def battery() -> tuple[int, bool] | None:
+    out = subprocess.run(["pmset", "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
+    m = re.search(r"(\d+)%;\s*(\w+)", out)
+    if not m:
+        return None
+    return int(m.group(1)), m.group(2) in ("charging", "charged") or "AC Power" in out
+
+
+# --- буфер обмена ---
+
+def clipboard_get() -> str:
+    env = {**os.environ, "LANG": "en_US.UTF-8"}  # иначе pbpaste отдаёт не UTF-8
+    return subprocess.run(["pbpaste"], capture_output=True, timeout=5, env=env).stdout.decode("utf-8", "replace")
+
+
+def clipboard_set(text: str):
+    env = {**os.environ, "LANG": "en_US.UTF-8"}
+    subprocess.run(["pbcopy"], input=text.encode("utf-8"), timeout=5, env=env, check=True)
+
+
+def paste(terminal: bool = False):
+    """⌘V в активном окне (нужно разрешение «Универсальный доступ»)."""
+    _osa_ui('tell application "System Events" to keystroke "v" using command down')

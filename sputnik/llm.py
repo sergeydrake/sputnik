@@ -254,12 +254,14 @@ class Brain:
             history = [{k: v for k, v in m.items() if k != "id"} for m in self.history]
         # История ограничена сжатием (_maybe_compact), поэтому отправляем её целиком.
         messages = [{"role": "system", "content": self._system()}] + history
+        turn_start = len(messages) - 1  # реплика пользователя, с которой начался этот ответ
 
         answer = ""
         retried = False
         try:
             for _ in range(config.MAX_TOOL_ROUNDS):
                 content, calls = "", []
+                messages, turn_start = self._fit(messages, turn_start)
                 for piece, call in self._stream(messages):
                     if call:
                         calls.append(call)
@@ -273,6 +275,9 @@ class Brain:
                     # инструмента из группы, которую модели не показали. Один раз спрашиваем со всеми группами.
                     retried = True
                     self.tools.attach_all()
+                    # Все инструменты — около 2350 токенов: вместе с историей не влезут в LLM_CTX, и Ollama
+                    # молча отрежет начало, то есть системный промпт. Повторяем без ранней истории.
+                    messages = [messages[0]] + messages[turn_start:]
                     log("модель", "пустой ответ — спрашиваю ещё раз со всеми инструментами")
                     continue
                 if not calls:
@@ -321,6 +326,31 @@ class Brain:
             # Модели метка остаётся в истории (иначе она перестанет их ставить), в память — без меток.
             self._add("assistant", answer.strip() or "…", stored=strip_tags(answer).strip() or "…")
             self._maybe_compact()
+
+    def _fit(self, messages: list[dict], turn_start: int) -> tuple[list[dict], int]:
+        """Не дать запросу переполнить LLM_CTX: Ollama молча отрезает начало — системный промпт. Выбрасываем
+        самые ранние реплики истории (системный промпт и текущий ход остаются). Размер — по символам:
+        у T-lite описания инструментов — около 4,5 символа на токен, русский текст — 3,5–4,3."""
+        budget = config.LLM_CTX - 400  # 400 токенов — на ответ
+        tools = len(json.dumps(self.tools.schemas, ensure_ascii=False)) / 4.3
+
+        def size() -> float:
+            return tools + len(json.dumps(messages, ensure_ascii=False)) / 3.8
+
+        dropped = 0
+        while turn_start > 1 and size() > budget:
+            del messages[1]
+            turn_start -= 1
+            dropped += 1
+            while turn_start > 1 and messages[1]["role"] == "tool":  # результат без своего вызова не нужен
+                del messages[1]
+                turn_start -= 1
+                dropped += 1
+        if dropped:
+            from .main import log
+
+            log("модель", f"запрос не влезает в контекст — без {dropped} ранних реплик")
+        return messages, turn_start
 
     def _complete(self, prompt: str) -> str:
         """Разовый запрос к модели без истории и инструментов (выжимка страницы и т. п.)."""

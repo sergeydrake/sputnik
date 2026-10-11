@@ -59,6 +59,11 @@ def main():
         names[0] for names in list(apps.values())[:5]), required=not args.ci)
     check("громкость", lambda: system.volume_get(), required=not args.ci)
     check("плеер", lambda: system.media("status") or "ни один не открыт", required=False)
+    check("папка «Загрузки»", lambda: system.user_dir("downloads"))
+    check("батарея", lambda: system.battery() or "нет (работает от сети)")
+    check("окна", lambda: f"{len(wins := system.windows())}: " + ", ".join(w["app"] or w["title"][:20] for w in wins[:5]),
+          required=False)
+    check("буфер обмена", lambda: f"{len(system.clipboard_get())} знаков", required=False)
 
     def vad():
         from .stt import SileroVAD
