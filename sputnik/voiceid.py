@@ -120,6 +120,7 @@ class VoiceID:
         PRINT_FILE.parent.mkdir(parents=True, exist_ok=True)
         np.save(PRINT_FILE, mean)
         META_FILE.write_text(json.dumps(self.meta, ensure_ascii=False, indent=2), encoding="utf-8")
+        config.private(PRINT_FILE)
         self.owner = mean
         return self.meta
 

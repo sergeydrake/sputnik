@@ -308,7 +308,9 @@ async function main() {
   $("mic").onclick = () => { setMuted(!muted); bridge?.setMuted(muted); };
   window.addEventListener("keydown", (e) => {
     if (e.key === "Escape") { $("input").blur(); interrupt(); }
-    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && document.activeElement !== $("input")) $("input").focus();
+    // набор с клавиатуры — в строку сообщения, если пользователь не печатает в другом поле (настройки)
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey
+             && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) $("input").focus();
   });
 
   if (window.qt?.webChannelTransport) {

@@ -109,6 +109,19 @@ def _grounded(text: str, quote: str, said: str) -> bool:
     return all(any(w.startswith(n[:max(3, len(n) - 2)]) for w in quote.split()) for n in names)
 
 
+# Удалять факт при закреплении можно, только если пользователь сам что-то отменял или поправлял:
+# иначе одна ошибка модели стирает то, что о нём известно.
+_FORGET = re.compile(r"забуд|забыть|забыл|удали|сотри|вычеркн|не запоминай|не помни|неправ|неверн|ошиб|больше не|"
+                     r"уже не|не так|теперь|переех|поменял|сменил|развел|бросил|уволил|не живу|не работаю", re.I)
+
+
+def _short(role: str, text: str) -> str:
+    """Реплика для запроса на закрепление. Длинные результаты инструментов (страницы, новости, буфер) не дают
+    фактов о пользователе, но могут переполнить контекст — тогда Ollama молча отрежет начало, то есть задание."""
+    limit = {"tool": 200, "assistant": 600}.get(role, 1500)
+    return text if len(text) <= limit else text[:limit] + "…"
+
+
 def _when(ts: float) -> str:
     """Когда был разговор, словами: «сегодня утром», «вчера вечером», «пять дней назад»."""
     dt = datetime.fromtimestamp(ts)
@@ -134,6 +147,7 @@ class Memory:
         # Пишут сюда и основной поток, и фоновое закрепление — соединение общее, под замком.
         self._db = sqlite3.connect(path, check_same_thread=False)
         self._db.executescript(_SCHEMA)
+        config.private(path)
         self._lock = threading.Lock()
 
     # --- запись и чтение ---
@@ -265,7 +279,7 @@ class Memory:
             name=config.NAME,
             facts="\n".join(f"{i}: {t}" for i, t in facts) or "пока ничего",
             summary=summary or "нет",
-            dialog="\n".join(f"{names.get(role, role)}: {text}" for _, _, role, text in rows),
+            dialog="\n".join(f"{names.get(role, role)}: {_short(role, text)}" for _, _, role, text in rows),
         )
         resp = client.post("/api/chat", json={
             "model": config.LLM_MODEL,
@@ -303,9 +317,15 @@ class Memory:
                     continue
                 current[fact_id] = text
                 self._db.execute("UPDATE facts SET text = ?, updated = ? WHERE id = ?", (text, now, fact_id))
+            asked_forget = any(role == "user" and _FORGET.search(text) for _, _, role, text in rows)
             for fact_id in result.get("delete", []):
-                if fact_id not in updated and current.pop(fact_id, None) is not None:
-                    self._db.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
+                if fact_id in updated or fact_id not in current:
+                    continue
+                if not asked_forget:
+                    log("память", f"не удаляю №{fact_id} — пользователь ничего не отменял: {current[fact_id]}")
+                    continue
+                del current[fact_id]
+                self._db.execute("DELETE FROM facts WHERE id = ?", (fact_id,))
             for item in result.get("add", []):
                 text = _clean(item.get("text", ""))
                 if not text or _duplicate(text, list(current.values())):  # модель иногда повторяет известный факт

@@ -56,6 +56,16 @@ def numbers_to_words(text: str) -> str:
     def words(m: re.Match) -> str:
         number = m.group().replace(",", ".")
         return num2words(float(number) if "." in number else int(number), lang="ru")
+
+    def clock(m: re.Match) -> str:  # «19:00» → «девятнадцать ноль-ноль», «7:05» → «семь ноль пять»
+        h, mm = int(m.group(1)), int(m.group(2))
+        if mm == 0:
+            return f"{num2words(h, lang='ru')} ноль-ноль"
+        return f"{num2words(h, lang='ru')} {'ноль ' if mm < 10 else ''}{num2words(mm, lang='ru')}"
+
+    text = re.sub(r"(?<![\w:])([01]?\d|2[0-3]):([0-5]\d)(?![\w:])", clock, text)
+    # «-5» после пробела или в начале — минус, а не дефис: иначе клон произносит просто «пять»
+    text = re.sub(r"(?<![\w\d])[-−–](?=\d)", "минус ", text)
     return re.sub(_NUMBER, words, text)  # цифры внутри названий («CosyVoice3») не трогаем
 
 

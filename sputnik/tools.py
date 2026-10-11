@@ -10,7 +10,6 @@ import re
 import shutil
 import threading
 import time
-import webbrowser
 from urllib.parse import quote_plus
 from datetime import datetime, timedelta
 from difflib import SequenceMatcher
@@ -21,6 +20,7 @@ from .memory import Memory
 
 _TOOLS: dict[str, tuple[Callable, dict]] = {}
 SLOW: set[str] = set()  # инструменты, ответа которых приходится ждать (интернет) — Спутник предупредит
+PRIVATE = {"clipboard"}  # результат не пишется в журнал и в память (в буфере бывают пароли)
 
 
 def tool(description: str, slow: bool = False, **params: dict):
@@ -138,7 +138,7 @@ class Tools:
 
         Выполняет его код, а не модель: модель на «да» иногда отвечает «отправлено», ничего не вызвав."""
         p = self.pending
-        if p and self.turn == p[2] + 1 and _YES.search(self.said):
+        if p and self.turn == p[2] + 1 and is_yes(self.said):
             return p[3]
         return None
 
@@ -225,7 +225,7 @@ def set_timer(self: Tools, minutes: float = 0, seconds: int = 0, label: str = ""
     if total <= 0:
         return "Ошибка: длительность таймера должна быть больше нуля."
     # Текст таймера объявляется вслух, когда время выйдет: «время вышло: таймер на пять минут».
-    rid = self.memory.add_reminder("timer", label.strip() or f"таймер на {_duration_words(total)}",
+    rid = self.memory.add_reminder("timer", label.strip() or f"таймер на {_accusative(_duration_words(total))}",
                                    time.time() + total)
     return f"Таймер №{rid} на {_duration(total)} поставлен, сработает {_hhmm(time.time() + total)}."
 
@@ -386,6 +386,13 @@ def open_app(self: Tools, name: str) -> str:
 
 _YES = re.compile(r"^\W*(да|ага|угу|конечно|точно|давай|подтверждаю|выключай|перезагружай|закрывай|верно|"
                   r"так точно|ну да|да,|yes)\b", re.I)
+# «Да нет», «конечно нет», «давай не будем», «да, но поменяй текст» — не согласие
+_NO = re.compile(r"\b(?:нет|не|ни|неа|отмен\w*|стоп|погоди|подожди|передумал\w*|но)\b", re.I)
+
+
+def is_yes(text: str) -> bool:
+    """Ответ — согласие: начинается с «да», «конечно», «давай»… и в нём нет отрицания или оговорки."""
+    return bool(_YES.search(text)) and not _NO.search(text.replace("ё", "е"))
 
 
 def _confirm(self: Tools, what: str, target: str, question: str) -> str | None:
@@ -393,7 +400,7 @@ def _confirm(self: Tools, what: str, target: str, question: str) -> str | None:
 
     Решает код, а не модель: «да» должно прозвучать в следующей реплике пользователя после вопроса."""
     p = self.pending
-    if p and p[0] == what and p[1] == target and self.turn == p[2] + 1 and _YES.search(self.said):
+    if p and p[0] == what and p[1] == target and self.turn == p[2] + 1 and is_yes(self.said):
         self.pending = None
         return None
     self.pending = (what, target, self.turn, self._calling)
@@ -555,15 +562,19 @@ def computer(self: Tools, action: str, minutes: float = 1) -> str:
             f"«отмени выключение». Несохранённое в программах лучше сохранить.")
 
 
+def _accusative(words: str) -> str:
+    """«одна минута тридцать секунд» → «одну минуту тридцать секунд» (после «через», «на»)."""
+    for nom, acc in (("одна минута", "одну минуту"), ("одна секунда", "одну секунду"), ("минута", "минуту"),
+                     ("секунда", "секунду")):
+        words = re.sub(rf"\b{nom}\b", acc, words)
+    return words
+
+
 def _after(seconds: int) -> str:
     """«через минуту», «через две минуты», «через одну минуту тридцать секунд»."""
     if seconds == 60:
         return "через минуту"
-    words = _duration_words(seconds)
-    for nom, acc in (("одна минута", "одну минуту"), ("одна секунда", "одну секунду"), ("минута", "минуту"),
-                     ("секунда", "секунду")):
-        words = re.sub(rf"\b{nom}\b", acc, words)
-    return f"через {words}"
+    return f"через {_accusative(_duration_words(seconds))}"
 
 
 # --- папки и сайты ---
@@ -637,6 +648,34 @@ def open_place(self: Tools, target: str, query: str = "") -> str:
 
 _MUSIC_WORDS = re.compile(r"музык|песн|альбом|сборник|плейлист|mix|микс|джаз|рок|рэп|классик|саундтрек|"
                           r"концерт|хиты|лучшее|official|клип|song|music", re.I)
+
+# «Включи песню Сергей Дрейк», «поставь музыку для работы», «включи «Группа крови»» — код зовёт play_music сам:
+# модель на такие просьбы иногда отвечает «сейчас включу», ничего не вызвав.
+_MUSIC_ASK = re.compile(
+    r"^(?:(?:а|ну|давай|пожалуйста|сэр|можешь|слушай|ка)[\s,]+)*(?:включи|поставь|вруби|запусти|сыграй)(?:ка)?"
+    r"(?:[\s,]+(?:мне|нам|пожалуйста|ка))*[\s,]+(?P<what>(?:песню|песенку|песни|музыку|трек|альбом|группу|"
+    r"исполнителя|плейлист)\s+)?(?P<query>.+?)[\s.!?]*$", re.I)
+_NOT_MUSIC = re.compile(r"^(?:таймер|напомин|будильник|свет|звук|громк|компьютер|ноутбук|режим|диктовк|микрофон|"
+                        r"телевизор|приложени|программ|калькулятор|браузер|сайт|ютуб|youtube|видео|окно|папк)", re.I)
+_ANY = re.compile(r"^(?:какую[\s-]?нибудь|что[\s-]?нибудь|что[\s-]?то|любую|какую[\s-]?то|чего[\s-]?нибудь)"
+                  r"(?:\s+(?:песню|музыку|трек))?$", re.I)
+
+
+def music_request(text: str) -> str | None:
+    """Что включить, если фраза — просьба включить музыку с названием; иначе None (решает модель).
+    Без слова «песню/музыку» название должно быть в кавычках: «включи кино» — может быть и не про песню."""
+    m = _MUSIC_ASK.match(text.strip())
+    if not m:
+        return None
+    what, query = (m.group("what") or "").strip().lower(), m.group("query").strip(" ,.!?«»\"")
+    quoted = bool(re.search(r"[«\"]", m.group("query")))
+    if not query or _ANY.match(query) or _NOT_MUSIC.match(query) or not (what or quoted):
+        return None
+    query = re.sub(r"[«»\"]", " ", query)
+    if what in ("музыку", "плейлист"):  # «музыку для работы» — слово «музыка» в поиске нужно
+        query = f"музыка {query}"
+    return " ".join(query.split())
+
 
 @tool("Включить песню, исполнителя, альбом или музыку по настроению по названию: находит на YouTube и открывает "
       "в браузере, музыка начинает играть. Пауза и следующий трек потом — media.", slow=True,
@@ -791,8 +830,8 @@ def send_message(self: Tools, to: str, text: str) -> str:
             return f"Не уверен, кому именно: {', '.join(c['name'] for c in similar)}. Спроси пользователя."
         return f"В Телеграме не нашёл «{to}». Спроси, как этот контакт записан."
     p = self.pending
-    if p and p[0] == "send" and p[1] == str(chat["id"]):
-        text = self.outbox  # отправляем то, что пользователь подтвердил, а не пересказ модели
+    if p and p[0] == "send" and p[1] == str(chat["id"]) and self.turn == p[2] + 1:
+        text = self.outbox  # «да» на вопрос: отправляем то, что пользователь подтвердил, а не пересказ модели
     if (ask := _confirm(self, "send", str(chat["id"]), f"Кому: {chat['name']}. Текст: «{text}». Отправить?")):
         self.outbox = text
         return ask

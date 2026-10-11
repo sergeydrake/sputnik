@@ -241,7 +241,9 @@ class SdSpeaker:
             self._stream = sd.OutputStream(samplerate=dev_rate, channels=1, dtype="float32", callback=callback,
                                            finished_callback=done.set)
             self._stream.start()
-        done.wait()
+        # устройство пропало посреди фразы (сняли наушники) — callback больше не придёт
+        if not done.wait(len(data) / dev_rate + 5):
+            self._stream.abort()
         with self._lock:
             self._stream.close()
             self._stream = None

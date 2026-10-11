@@ -273,15 +273,17 @@ def setup_brain(progress: Progress):
     models = _ollama_models()
     if config.LLM_MODEL in models:
         return
+    if config.LLM_MODEL != "sputnik-tlite":  # выбрана другая модель Ollama — её и скачиваем
+        _pull(config.LLM_MODEL, progress)
+        return
     body = parse_modelfile(MODELFILE.read_text(encoding="utf-8"))
     if body["from"].removesuffix(":latest") not in models:
         _pull(body["from"], progress)
-    if config.LLM_MODEL == "sputnik-tlite":
-        progress.update(0, 0, "настраиваю модель…")
-        resp = httpx.post(f"{config.OLLAMA_URL}/api/create", json={"model": config.LLM_MODEL, **body,
-                                                                   "stream": False}, timeout=600)
-        if resp.status_code != 200:
-            raise SetupError(f"Ollama не смогла создать модель: {resp.text[:200]}")
+    progress.update(0, 0, "настраиваю модель…")
+    resp = httpx.post(f"{config.OLLAMA_URL}/api/create", json={"model": config.LLM_MODEL, **body, "stream": False},
+                      timeout=600)
+    if resp.status_code != 200:
+        raise SetupError(f"Ollama не смогла создать модель: {resp.text[:200]}")
 
 
 def setup_clone(progress: Progress):

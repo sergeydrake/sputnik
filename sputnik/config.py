@@ -25,6 +25,15 @@ def _data_dir() -> Path:
 
 
 DATA_DIR = Path(_env("DATA_DIR", str(_data_dir())))
+
+
+def private(path) -> None:
+    """Личный файл (память, журнал, отпечаток голоса) — только для владельца учётной записи."""
+    if sys.platform != "win32":
+        try:
+            os.chmod(path, 0o600)
+        except OSError:
+            pass
 MODELS_DIR = Path(_env("MODELS_DIR", str(ROOT / "models")))
 
 

@@ -29,6 +29,10 @@ jobs:
       - uses: astral-sh/setup-uv@v6
       - name: Установка
         run: uv sync --frozen ${{ matrix.groups }}
+      - name: Тесты логики
+        run: uv run --no-sync python -m unittest discover -s tests -v
+        env:
+          PYTHONIOENCODING: utf-8
       - name: Самопроверка
         run: uv run --no-sync python -m sputnik.selftest --ci
         env:

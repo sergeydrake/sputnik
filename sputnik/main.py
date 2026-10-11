@@ -33,7 +33,9 @@ _POLITE = {"спасибо", "сэр", "ладно", "ну", "всего", "до
 
 
 def is_goodbye(text: str) -> bool:
-    """«Спасибо, всё», «Отбой, сэр», «Пока!» — да; «Пока не надо» — нет."""
+    """«Спасибо, всё», «Отбой, сэр», «Пока!» — да; «Пока не надо», «Это всё?» — нет."""
+    if text.rstrip().endswith("?"):
+        return False
     words = _norm(text).split()
     while words and words[0] in _POLITE:
         words.pop(0)
@@ -122,6 +124,7 @@ class Assistant:
         self.guest_heard: list[str] = []  # что спрашивал гость — расскажем владельцу
         self._enroll = threading.Event()  # из окна попросили записать образец голоса
         self._enroll_cancel = threading.Event()
+        self._enrolling = threading.Event()  # идёт запись образца: напоминания ждут
         # Реплика из окна и реплика голосом обрабатываются по очереди.
         self._turn_lock = threading.Lock()
         self.voice = self.speaker = None
@@ -259,6 +262,9 @@ class Assistant:
 
     def _reminder_loop(self):
         while True:
+            if self._enrolling.is_set():  # голос Спутника не должен попасть в образец голоса владельца
+                time.sleep(1)
+                continue
             for rid, kind, text, due in self.memory.reminders(due_before=time.time()):
                 if self.memory.finish_reminder(rid):
                     try:
@@ -480,7 +486,7 @@ class Assistant:
 
     def close(self):
         log("система", "сохраняю память…")
-        self.brain.end_dialog(wait=True)
+        self.brain.end_dialog(wait=30)  # зависшая Ollama не должна держать выход
         self.echo.stop()
 
     # --- режимы работы ---
@@ -562,6 +568,13 @@ class Assistant:
 
     def _run_enroll(self, listener, recognizer):
         """Записать образец голоса: владелец читает фразы с экрана, по одной."""
+        self._enrolling.set()
+        try:
+            self._record_enroll(listener, recognizer)
+        finally:
+            self._enrolling.clear()
+
+    def _record_enroll(self, listener, recognizer):
         from .voiceid import VoiceID
 
         self._enroll.clear()
@@ -669,6 +682,13 @@ class Assistant:
             self.ui.emit("state", state="listening")
 
         def answer(text: str, request: str, who: str):
+            try:
+                _answer(text, request, who)
+            except Exception as e:  # сбой синтеза или звука — сообщаем и слушаем дальше
+                log("система", f"не получилось ответить: {e}")
+                self.ui.emit("state", state="dialog")
+
+        def _answer(text: str, request: str, who: str):
             guest = who == "guest"
             with self._turn_lock:
                 if not guest:

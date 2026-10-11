@@ -153,7 +153,14 @@ def main():
         QMessageBox.information(None, "Спутник", "Спутник уже запущен.")
         return
 
-    log_file = open(DATA / "sputnik.log", "a", buffering=1, encoding="utf-8")
+    log_path = DATA / "sputnik.log"
+    try:  # журнал не растёт бесконечно: больше 5 МБ — в sputnik.log.1, прежний .1 удаляется
+        if log_path.stat().st_size > 5 * 2**20:
+            log_path.replace(log_path.with_suffix(".log.1"))
+    except OSError:
+        pass
+    log_file = open(log_path, "a", buffering=1, encoding="utf-8")
+    config.private(log_path)
     sys.stdout = _Tee(sys.__stdout__ if sys.__stdout__ and sys.__stdout__.isatty() else None, log_file)
     sys.stderr = _Tee(sys.__stderr__ if sys.__stderr__ and sys.__stderr__.isatty() else None, log_file)
     print(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} запуск окна ===", flush=True)
@@ -344,8 +351,10 @@ def main():
     bridge.quit.connect(lambda: app.exit(0), Qt.ConnectionType.QueuedConnection)
 
     def on_close(event):
-        if closing["started"]:
+        if closing["started"]:  # закрыли ещё раз, пока сохраняется память, — выходим сразу
+            log("система", "выход без ожидания: незакреплённое закрепится при следующем запуске")
             event.ignore()
+            bridge.quit.emit()
             return
         assistant = bridge.assistant
         if assistant is None:

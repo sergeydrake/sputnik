@@ -163,8 +163,55 @@ def user_dir(kind: str) -> Path:
     return Path.home()
 
 
+def _desktop_entry(app_id: str):
+    for folder in _APP_DIRS:
+        f = folder / app_id
+        if f.exists():
+            cp = configparser.ConfigParser(interpolation=None, strict=False)
+            try:
+                cp.read(f, encoding="utf-8")
+                return cp["Desktop Entry"]
+            except (configparser.Error, KeyError, UnicodeDecodeError):
+                return None
+    return None
+
+
+def _works(entry) -> bool:
+    exe = (entry.get("Exec", "").split() or [""])[0] if entry else ""
+    return bool(exe) and not exe.endswith("/false") and (Path(exe).exists() or shutil.which(exe) is not None)
+
+
+_PREFERRED = ("yandex", "google-chrome", "firefox", "chromium", "brave", "opera", "vivaldi", "microsoft-edge")
+
+
+def _browser() -> str | None:
+    """Браузер для ссылок: по умолчанию, если он рабочий, иначе первый рабочий из установленных.
+    Бывает, что по умолчанию стоит служебная запись snap (Chromium для Ubuntu Frame, Exec=/usr/bin/false),
+    и xdg-open тогда молча ничего не открывает."""
+    try:
+        default = subprocess.run(["xdg-mime", "query", "default", "x-scheme-handler/https"], capture_output=True,
+                                 text=True, timeout=3).stdout.strip()
+    except (OSError, subprocess.SubprocessError):
+        default = ""
+    if default and _works(_desktop_entry(default)):
+        return default
+    found = []
+    for folder in _APP_DIRS:
+        for f in folder.glob("*.desktop") if folder.exists() else []:
+            entry = _desktop_entry(f.name)
+            if (entry and "WebBrowser" in entry.get("Categories", "") and _works(entry)
+                    and entry.get("NoDisplay", "").lower() != "true"):
+                found.append(f.name)
+    rank = lambda name: next((i for i, p in enumerate(_PREFERRED) if p in name.lower()), len(_PREFERRED))  # noqa: E731
+    return min(found, key=rank) if found else None
+
+
 def open_path(target: str):
     """Открыть папку, файл или адрес в программе по умолчанию."""
+    if re.match(r"https?://", target) and (browser := _browser()):
+        subprocess.Popen(["gtk-launch", browser, target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                         start_new_session=True)
+        return
     subprocess.Popen(["xdg-open", target], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                      start_new_session=True)
 

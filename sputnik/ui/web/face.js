@@ -232,7 +232,8 @@ export class Face {
     this.emotionRate = 5; // как быстро лицо меняет выражение
     this.resize();
     if (!opts.manual) {
-      window.addEventListener("resize", () => this.resize());
+      this.onResize = () => this.resize();
+      window.addEventListener("resize", this.onResize);
       this.renderer.setAnimationLoop(() => this.frame());
     }
   }
@@ -240,8 +241,10 @@ export class Face {
   // смена облика в настройках: старое лицо останавливается и отдаёт видеопамять
   dispose() {
     this.disposed = true;
+    if (this.onResize) window.removeEventListener("resize", this.onResize);
     this.renderer.setAnimationLoop(null);
     this.renderer.dispose();
+    this.renderer.forceContextLoss(); // контекст WebGL освобождается сразу, а не когда-нибудь сборщиком мусора
   }
 
   resize() {

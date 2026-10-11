@@ -14,7 +14,7 @@ import httpx
 from num2words import num2words
 
 from . import config
-from .tools import SLOW, Tools, groups_for
+from .tools import PRIVATE, SLOW, Tools, groups_for, music_request
 
 if TYPE_CHECKING:
     from .memory import Memory
@@ -28,6 +28,18 @@ _PROMISE = re.compile(
     r"(?:напоминани|будильник)\w* (?:установлен|поставлен|создан|активирован|заведён)\w*|"
     r"постав(?:ил|лю) напоминани\w*|добавил\w* (?:в )?(?:заметк|напомин)\w*)", re.I)
 REPEAT_ANSWERS = 6  # с предложениями скольких последних ответов сравниваем новое
+# Модель пообещала действие («сейчас включу», «готово, записал»), но инструмент не вызвала: тогда код один раз
+# напоминает ей вызвать инструмент. Только для просьб о действии (группы ниже), не для разговора.
+_ACTION_PROMISE = re.compile(
+    r"\b(?:включ(?:у|аю|ил|ила|ено|ена)|запуска(?:ю)|запуст(?:ил|ила|им)|запущ\w*|откро(?:ю)|открыва(?:ю)|"
+    r"открыл\w*|постав(?:лю|ил|ила|лено|лен)|ставлю|сверн(?:ул|у)|разверн(?:ул|у)|закрыл\w*|закро(?:ю)|"
+    r"отправ(?:ил|ила|лю|лено)|напомню|записал\w*|запишу|сохранил\w*|печата(?:ю)|сделано|готово)\b", re.I)
+_ACTION_GROUPS = {"time", "notes", "pc", "system", "messages"}
+_NUDGE = ("(Служебная заметка, не от пользователя: ты пообещал действие, но не вызвал инструмент — ничего не "
+          "сделано. Вызови нужный инструмент сейчас. Если сделать это нечем — коротко и честно скажи, что не "
+          "получилось. Пользователю об этой заметке не говори.)")
+# «Повтори», «ещё раз», «что ты сказал» — повтор прошлого ответа тут и нужен
+_REPEAT_ASKED = re.compile(r"повтор|ещё раз|еще раз|что ты сказал|не расслышал|не понял", re.I)
 # Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
 _SENTENCE_END = re.compile(r"(?<=[.!?…])\s+|\n+")
 
@@ -123,6 +135,7 @@ class Brain:
         self._promises: list[str] = []  # невыполнимые обещания гостю, выброшенные в текущем ответе
         self._asked_personal = self._timer_set = False  # гость просил записать или напомнить; таймер поставлен
         self._spoken_count = 0
+        self._fresh = False  # в этом ответе есть свежие данные (инструменты) или просьба повторить
         self.on_emotion = None  # окно приложения: показать выражение лица (см. config.EMOTION_PROMPT)
         self._client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(120, connect=5))
         # Закрепление памяти идёт в фоне отдельным клиентом и по одному за раз.
@@ -206,8 +219,9 @@ class Brain:
             upto_id = self.history[-keep - 1]["id"]
         self._background(self._compact, self.dialog, upto_id)
 
-    def end_dialog(self, wait: bool = False):
-        """Закончить разговор: закрепить его в памяти и начать новый с чистой историей."""
+    def end_dialog(self, wait: float = 0):
+        """Закончить разговор: закрепить его в памяти и начать новый с чистой историей.
+        wait — сколько секунд ждать закрепления (при выходе из программы)."""
         with self._history_lock:
             dialog, summary, had_messages = self.dialog, self.summary, bool(self.history)
             self.dialog, self.summary, self.history = self._new_dialog_id(), "", []
@@ -215,9 +229,12 @@ class Brain:
         self._said = []
         if had_messages and not self.guest:
             self._background(self._consolidate, dialog, summary, True)
-        if wait:
+        if wait:  # не дольше wait секунд: незакреплённое закрепится при следующем запуске
+            import time
+
+            deadline = time.monotonic() + wait
             for thread in self._threads:
-                thread.join()
+                thread.join(max(0.0, deadline - time.monotonic()))
 
     def reset(self):
         self.end_dialog()
@@ -248,6 +265,9 @@ class Brain:
         self._asked_personal = self.guest and bool(groups_for(text) & {"time", "notes"} or
                                                     re.search(r"\b(?:запомн|запиш|напомн)", text, re.I))
         self._spoken_count = 0
+        self._fresh = bool(_REPEAT_ASKED.search(text))
+        self._asked_action = bool(groups_for(text) & _ACTION_GROUPS)
+        called, nudged = False, False  # в этом ответе вызывали инструмент; напоминали ли модели о нём
         self._timer_set = False  # гостю можно таймер: «напомню через минуту» тогда правда
         self._buf = ""  # обрывок предыдущего ответа, если его перебили
         with self._history_lock:
@@ -268,10 +288,25 @@ class Brain:
                 result = self.tools.call(name, args)
                 log("инструмент", f"{desc} → {result}  (подтверждено)")
                 messages.append(self._add("tool", result, stored=f"{name} → {result}", tool_name=name))
-            for _ in range(config.MAX_TOOL_ROUNDS):
+                called = True
+            elif query := music_request(text):
+                # «Включи песню …»: ищем и включаем сами, модель только перескажет итог
+                wait = random.choice(config.phrase("wait"))
+                yield _drop_sir(wait) if self.guest else wait
+                args = {"query": query}
+                call = {"function": {"name": "play_music", "arguments": args}}
+                desc = f"play_music({json.dumps(args, ensure_ascii=False)})"
+                messages.append(self._add("assistant", "", stored=f"[вызов: {desc}]", tool_calls=[call]))
+                result = self.tools.call("play_music", args)
+                log("инструмент", f"{desc} → {result}  (без модели)")
+                messages.append(self._add("tool", result, stored=f"play_music → {result}", tool_name="play_music"))
+                called = self._fresh = True
+            for round_no in range(config.MAX_TOOL_ROUNDS + 1):
+                # Последний раунд — без инструментов: модель должна пересказать то, что уже получила.
+                last = round_no == config.MAX_TOOL_ROUNDS
                 content, calls = "", []
                 messages, turn_start = self._fit(messages, turn_start)
-                for piece, call in self._stream(messages):
+                for piece, call in self._stream(messages, tools=not last):
                     if call:
                         calls.append(call)
                         continue
@@ -287,15 +322,30 @@ class Brain:
                     # Все инструменты — около 2350 токенов: вместе с историей не влезут в LLM_CTX, и Ollama
                     # молча отрежет начало, то есть системный промпт. Повторяем без ранней истории.
                     messages = [messages[0]] + messages[turn_start:]
+                    turn_start = 1
                     log("модель", "пустой ответ — спрашиваю ещё раз со всеми инструментами")
                     continue
-                if not calls:
+                if (not calls and not last and not called and not nudged and not self.guest and self._asked_action
+                        and _ACTION_PROMISE.search(strip_tags(content))):
+                    nudged = True
+                    log("модель", f"обещание без действия — напоминаю вызвать инструмент: {strip_tags(content).strip()}")
+                    messages += [{"role": "assistant", "content": content}, {"role": "user", "content": _NUDGE}]
+                    self.tools.attach_all()  # нужного инструмента могло не быть среди показанных
+                    messages = [messages[0]] + messages[turn_start:]  # все инструменты — без ранней истории
+                    turn_start = 1
+                    continue
+                if not calls or last:
+                    if self._repeats and not self._spoken_count:
+                        # Весь ответ похож на прошлые — лучше сказать его, чем промолчать.
+                        repeats, self._repeats, self._fresh = self._repeats, [], True
+                        for raw in repeats:
+                            yield from self._sentences(raw, flush=True)
                     if self._promises and not self._spoken_count:  # выбросили всё, что модель сказала
                         self._promises.append("")
                         yield config.GUEST_CANT
                     break
                 # Интернет отвечает не сразу: если модель молча ушла за данными — предупредим.
-                if not content.strip() and any(c["function"]["name"] in SLOW for c in calls):
+                if not content.strip() and not self._spoken_count and any(c["function"]["name"] in SLOW for c in calls):
                     wait = random.choice(config.phrase("wait"))
                     yield _drop_sir(wait) if self.guest else wait
                 # Вызовы и результаты остаются в истории: иначе модель видит свои прошлые «Записано, сэр»
@@ -305,12 +355,15 @@ class Brain:
                 messages.append(self._add("assistant", content,
                                           stored=f"{strip_tags(content)} [вызов: {'; '.join(described)}]",
                                           tool_calls=calls))
+                self._fresh = called = True  # итог инструментов — новые данные, а не повтор прошлого ответа
                 for call, desc in zip(calls, described):
                     fn = call["function"]
                     result = self.tools.call(fn["name"], fn.get("arguments") or {})
                     self._timer_set |= fn["name"] == "set_timer" and not result.startswith("Ошибка")
-                    log("инструмент", f"{desc} → {result}")
-                    messages.append(self._add("tool", result, stored=f"{fn['name']} → {result}",
+                    # Содержимое буфера обмена (там бывают пароли) модель видит, но в журнал и память оно не идёт
+                    shown = f"(текст из буфера, {len(result)} знаков)" if fn["name"] in PRIVATE else result
+                    log("инструмент", f"{desc} → {shown}")
+                    messages.append(self._add("tool", result, stored=f"{fn['name']} → {shown}",
                                               tool_name=fn["name"]))
                 answer = ""  # в историю пойдёт только итоговый ответ после инструментов
         except GeneratorExit:
@@ -369,12 +422,12 @@ class Brain:
         resp.raise_for_status()
         return resp.json()["message"]["content"]
 
-    def _stream(self, messages: list[dict]) -> Iterator[tuple[str, dict | None]]:
+    def _stream(self, messages: list[dict], tools: bool = True) -> Iterator[tuple[str, dict | None]]:
         """Один запрос к модели: кусочки текста ("текст", None) и вызовы инструментов ("", вызов)."""
         payload = {
             "model": config.LLM_MODEL,
             "messages": messages,
-            "tools": self.tools.schemas,
+            "tools": self.tools.schemas if tools else [],
             "stream": True,
             "think": False,
             "keep_alive": "30m",
@@ -398,7 +451,7 @@ class Brain:
         if flush:
             sentences, self._buf = sentences + [self._buf], ""
         for s in sentences:
-            if self._repeated(s):
+            if self._repeated(s) and not self._fresh:
                 self._repeats.append(s.strip())
                 continue
             if self.guest and not self._timer_set and _PROMISE.search(strip_tags(s)):
