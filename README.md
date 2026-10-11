@@ -221,7 +221,8 @@ Ollama молча отбрасывает вызов инструмента, ко
 
 ### Телеграм
 
-Один раз в терминале: `uv run sputnik-telegram`. Понадобятся api_id и api_hash
+Пошаговая инструкция с заполнением формы на my.telegram.org — [`docs/telegram.md`](docs/telegram.md).
+Коротко: один раз в терминале `uv run sputnik-telegram`. Понадобятся api_id и api_hash
 (https://my.telegram.org → API development tools → создать приложение), номер телефона, код из Телеграма
 и пароль, если включена двухэтапная проверка. Ключи — в `telegram.json`, вход — в `telegram.session` в папке
 данных (права 600). Файл сессии даёт полный доступ к аккаунту: его нельзя никому передавать. Сеанс виден

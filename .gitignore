@@ -18,3 +18,7 @@ voices/*.pt
 docs/*.mp4
 dist/
 build/
+
+# вход в Телеграм (полный доступ к аккаунту) — никогда в git
+*.session
+telegram.json
