@@ -213,8 +213,9 @@ def _download_hf(repo: str, folder: Path, progress: Progress, files: list[str] |
 def start_ollama() -> bool:
     if _ollama_up():
         return True
-    if sys.platform == "darwin" and Path("/Applications/Ollama.app").exists():
-        subprocess.Popen(["open", "-a", "Ollama"])
+    mac_apps = [Path("/Applications/Ollama.app"), Path.home() / "Applications" / "Ollama.app"]  # см. installer/macos
+    if sys.platform == "darwin" and any(app.exists() for app in mac_apps):
+        subprocess.Popen(["open", "-a", next(str(app) for app in mac_apps if app.exists())])
     else:
         exe = shutil.which("ollama")
         if sys.platform == "win32" and not exe:
