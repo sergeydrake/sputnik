@@ -28,6 +28,8 @@ FIELDS = {
     "lip_delay": ("LIP_DELAY", config.LIP_DELAY),
     "system_log": (None, True),             # системные строки в журнале разговора
     "voice_id": ("VOICE_ID", config.VOICE_ID),
+    "guests": ("GUESTS", config.GUESTS),     # answer | ignore
+    "dialog_s": ("DIALOG_S", config.DIALOG_S),  # сколько секунд после ответа слушать без имени
 }
 
 # что нельзя применить на лету: требует перезагрузки соответствующей части

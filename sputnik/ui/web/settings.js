@@ -75,6 +75,29 @@ export class SettingsPanel {
     return el("div", { className: "slider" }, input, out);
   }
 
+  // Готовые значения кнопками и поле для своего: «10 с · 20 с · 30 с · 40 с · [ 55 ] с»
+  presets(key, values, { min, max, unit }) {
+    const box = el("div", { className: "presets" });
+    const seg = el("div", { className: "segmented" });
+    const input = el("input", { type: "number", min, max, step: 1, value: this.values[key], title: "Своё значение" });
+    const mark = (v) => seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", +b.dataset.v === v));
+    for (const v of values) {
+      const b = el("button", { type: "button", textContent: `${v} ${unit}` });
+      b.dataset.v = v;
+      b.onclick = () => { input.value = v; mark(v); this.set({ [key]: v }); };
+      seg.append(b);
+    }
+    mark(+this.values[key]);
+    input.onchange = () => {
+      const v = Math.max(min, Math.min(max, Math.round(+input.value || min)));
+      input.value = v;
+      mark(v);
+      this.set({ [key]: v });
+    };
+    box.append(seg, el("label", { className: "custom" }, input, el("span", { textContent: unit })));
+    return box;
+  }
+
   cards(key, items, describe) {
     const box = el("div", { className: "cards" });
     for (const item of items) {
@@ -110,6 +133,8 @@ export class SettingsPanel {
       el("p", { className: "status-line", textContent: status }),
       buttons,
       vs.enrolled ? this.row("Узнавать голос", this.toggle("voice_id")) : null,
+      vs.enrolled ? this.row("Гостям", this.segmented("guests", [["answer", "Отвечать"], ["ignore", "Не отвечать"]]),
+        "«Не отвечать» — Спутник молчит, когда говорит не владелец: не реагирует на разговоры вокруг") : null,
     );
   }
 
@@ -140,6 +165,8 @@ export class SettingsPanel {
       ),
       this.section("Слушание",
         this.row("Обращение", this.segmented("always_listen", [[false, "По имени"], [true, "Всегда слушать"]])),
+        this.row("Слушать после ответа", this.presets("dialog_s", [10, 20, 30, 40], { min: 5, max: 300, unit: "с" }),
+          "Столько секунд Спутник ждёт продолжения без обращения по имени. Меньше — реже отвечает на чужие разговоры. В режиме «Всегда слушать» не действует"),
         this.row("Пауза в конце фразы", this.slider("pause_ms", { min: 600, max: 2500, step: 100, format: (x) => `${(x / 1000).toFixed(1).replace(".", ",")} с` }),
           "Сколько молчать, чтобы Спутник начал отвечать"),
         this.row("Умная пауза", this.toggle("smart_pause"), "Ждать дольше, если фраза оборвалась на «и…», «мне…», «ээ…»"),

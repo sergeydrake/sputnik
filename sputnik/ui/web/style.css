@@ -158,6 +158,10 @@ body:not(.settings-open) #settings { opacity: 0; transform: translateX(20px); po
 .switch input:checked + span { background: rgba(201, 151, 59, 0.55); }
 .switch input:checked + span::after { transform: translateX(18px); background: var(--cream); }
 .switch input:focus-visible + span { outline: 2px solid var(--gold); outline-offset: 2px; }
+.presets { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.presets .custom { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; color: var(--mist-light); }
+.presets input { width: 56px; padding: 4px 6px; border-radius: 7px; border: 1px solid var(--navy-line);
+  background: rgba(143, 154, 187, 0.08); color: var(--mist-light); font: inherit; }
 .slider { display: flex; align-items: center; gap: 10px; flex: 1 1 150px; }
 .slider input { flex: 1; accent-color: var(--gold); }
 .slider output { min-width: 62px; text-align: right; font-size: 13px; color: var(--mist-light); }

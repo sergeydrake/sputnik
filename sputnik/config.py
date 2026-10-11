@@ -82,6 +82,8 @@ SMART_PAUSE = _env("SMART_PAUSE", "1") == "1"
 BARGE = _env("BARGE", "name")
 # Узнавание голоса владельца: чужой голос — гостевой режим (см. sputnik/voiceid.py).
 VOICE_ID = _env("VOICE_ID", "1") == "1"
+# Гостям (чужой голос при записанном образце): answer — отвечать в гостевом режиме, ignore — молчать
+GUESTS = _env("GUESTS", "answer")
 MAX_PHRASE_S = float(_env("MAX_PHRASE_S", "20"))
 
 # --- Активация ---

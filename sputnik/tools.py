@@ -101,6 +101,7 @@ class Tools:
         self.pending: tuple[str, str, int] | None = None  # (что, над чем, номер реплики) ждёт подтверждения
         self.dictating = False  # речь пользователя печатается в активное окно (см. Assistant.run_voice)
         self.typed = 0  # сколько фраз напечатано в этой диктовке: между ними нужен пробел
+        self.dictation_window: dict | None = None  # окно, выбранное в начале диктовки: печатаем только в него
 
     def route(self, text: str):
         """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
@@ -402,6 +403,21 @@ _WINDOW_ALIASES = {
 }
 
 
+# Как назвать программу вслух («печатаю в …»): часть имени программы → название в винительном падеже
+_SPOKEN_APPS = [("telegram", "Телеграм"), ("whatsapp", "Ватсап"), ("discord", "Дискорд"), ("yandex", "Яндекс Браузер"),
+                ("chrom", "браузер"), ("firefox", "браузер"), ("edge", "браузер"), ("safari", "браузер"),
+                ("terminal", "терминал"), ("konsole", "терминал"), ("powershell", "терминал"), ("code", "VS Code"),
+                ("winword", "Word"), ("word", "Word"), ("libreoffice", "LibreOffice"), ("thunderbird", "почту"),
+                ("outlook", "почту"), ("gedit", "текстовый редактор"), ("notepad", "блокнот"), ("textedit", "TextEdit"),
+                ("nautilus", "файлы"), ("explorer", "проводник"), ("obsidian", "Obsidian"), ("notion", "Notion")]
+
+
+def _spoken_app(w: dict) -> str:
+    app = w["app"].lower()
+    name = next((spoken for part, spoken in _SPOKEN_APPS if part in app), None)
+    return name or "окно «" + re.sub(r"[\u200e\u2068\u2069]", "", w["title"]).split(" — ")[0].strip()[:40] + "»"
+
+
 def _window_names(w: dict) -> str:
     return f"{w['title']} {w['app']}".lower().replace("-", " ").replace(".", " ")
 
@@ -660,23 +676,30 @@ _clip_lock = threading.Lock()
 _clip_restore: dict = {}  # {"timer", "saved"}: исходный буфер вернём после последней вставки серии
 
 
-def _typing_window() -> dict | None:
-    """Окно, куда печатать: активное, а если активно окно Спутника — то, что под ним (его и активируем)."""
+def _typing_window(target: dict | None = None) -> dict:
+    """Окно, куда печатать: target, если задано, иначе активное, а если активно окно Спутника — то, что под ним.
+    Нужное окно делаем активным: вставка идёт туда, где фокус."""
     wins = system.windows()
     active = next((w for w in wins if w["active"]), None)
-    if active and not _own(active):
+    if target:
+        target = next((w for w in wins if w["id"] == target["id"]), None)
+        if not target:
+            raise RuntimeError("окно, куда шла диктовка, закрыто")
+    elif active and not _own(active):
         return active
-    target = _target(wins)
-    if not target:
-        raise RuntimeError("нет окна, куда печатать")
-    system.window_do(target["id"], "activate")
-    time.sleep(0.4)
+    else:
+        target = _target(wins)
+        if not target:
+            raise RuntimeError("нет окна, куда печатать")
+    if not (active and active["id"] == target["id"]):
+        system.window_do(target["id"], "activate")
+        time.sleep(0.4)
     return target
 
 
-def type_text(text: str) -> str:
-    """Вставить текст в активное окно. Что было в буфере обмена, возвращаем на место."""
-    active = _typing_window()
+def type_text(text: str, target: dict | None = None) -> str:
+    """Вставить текст в окно (по умолчанию — активное). Что было в буфере обмена, возвращаем на место."""
+    active = _typing_window(target)
     with _clip_lock:
         if "timer" in _clip_restore:
             _clip_restore.pop("timer").cancel()  # серия вставок: исходный буфер уже сохранён
@@ -693,7 +716,7 @@ def type_text(text: str) -> str:
         timer.daemon = True
         _clip_restore["timer"] = timer
         timer.start()
-    return _title(active) if active else "активное окно"
+    return _title(active)
 
 
 def _restore_clipboard(timer):
@@ -714,23 +737,23 @@ def _restore_clipboard(timer):
       window={"type": "string", "description": "В какую программу печатать, если пользователь назвал "
                                                "(«телеграм», «ворд»)", "optional": True})
 def dictation(self: Tools, action: str, text: str = "", window: str = "") -> str:
+    target = None
     if window:
-        w = _find_window(window, system.windows())
-        if not w:
+        target = _find_window(window, system.windows())
+        if not target:
             return f"Окна «{window}» нет — пусть пользователь откроет его (или open_app) и повторит."
-        system.window_do(w["id"], "activate")
-        time.sleep(0.4)
     if action == "type":
         if not text:
             return "Ошибка: для type нужен text."
-        return f"Напечатал в окно {type_text(text)}. Ничего не отправлено — отправляет пользователь сам."
+        return f"Напечатал в окно {type_text(text, target)}. Ничего не отправлено — отправляет пользователь сам."
     try:
-        active = _typing_window()
+        active = _typing_window(target)
     except RuntimeError as e:
         return f"Диктовка не включена: {e}."
-    self.dictating, self.typed = True, 0
-    return ("Диктовка включена: дальше всё сказанное печатается в " + (_title(active) if active else "активное окно")
-            + ". Скажи коротко «Диктуйте» и больше ничего. Закончить — «конец диктовки». Отправляет пользователь сам.")
+    self.dictating, self.typed, self.dictation_window = True, 0, active
+    where = _spoken_app(active) if active else "активное окно"
+    return (f"Диктовка включена, текст пойдёт в {where}. Скажи дословно: «Печатаю в {where}. Диктуйте.» — "
+            f"и больше ничего. Закончить — «конец диктовки». Отправляет пользователь сам.")
 
 
 # --- интернет ---

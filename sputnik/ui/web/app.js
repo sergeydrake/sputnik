@@ -322,7 +322,7 @@ async function main() {
     setTimeout(() => setState("dialog"), 1500);
     panel.update({ style: "butler", model: "sputnik-tlite", tts: "clone", always_listen: false, pause_ms: 1000,
       smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "classic", emotions: true, emotion_strength: "normal", sky: "normal",
-      lip_delay: 0.12, system_log: true, voice_id: true }, {
+      lip_delay: 0.12, system_log: true, voice_id: true, guests: "answer", dialog_s: 40 }, {
       styles: [{ id: "butler", title: "Дворецкий", about: "На «вы» и «сэр», невозмутимо, с тонкой британской иронией" },
         { id: "friend", title: "Друг", about: "На «ты», тепло и по-простому, как старый приятель" },
         { id: "business", title: "Деловой", about: "На «вы», коротко и по делу, без шуток" },

@@ -59,6 +59,18 @@ def is_dictation_end(text: str) -> bool:
     return " ".join(words) in config.DICTATION_END
 
 
+def split_dictation_end(text: str) -> tuple[str, bool]:
+    """«Привет, мой друг. Конец диктовки.» → («Привет, мой друг.», True): конец, сказанный той же фразой."""
+    for phrase in sorted(config.DICTATION_END, key=len, reverse=True):
+        if " " not in phrase:
+            continue  # одно слово («стоп») в конце фразы может быть частью текста
+        pattern = r"[\s,.!?-]*".join(map(re.escape, phrase.split()))
+        m = re.search(rf"[\s,-]*\b{pattern}[\s.!?]*$", text.replace("ё", "е"), re.I)
+        if m:
+            return text[:m.start()].rstrip(" ,-"), True
+    return text, False
+
+
 def is_filler(text: str) -> bool:
     return _norm(text) in config.FILLERS
 
@@ -353,13 +365,16 @@ class Assistant:
 
     def _dictate(self, text: str, addressed: bool, request: str, audio) -> bool:
         """Диктовка: напечатать фразу в активное окно. False — фраза не для диктовки, а Спутнику."""
-        from .tools import type_text
-
         tools = self.brain.tools
-        if is_dictation_end(request):
+        said = text
+        text, ends = split_dictation_end(text)
+        if text and ends and not addressed:
+            self._type_dictated(text, audio)  # «…текст. Конец диктовки» — текст печатаем, потом выходим
+        if ends or is_dictation_end(request):
             tools.dictating = False
             log("система", "диктовка окончена")
-            self.ui.emit("user", text=text)
+            if not (text and not addressed):
+                self.ui.emit("user", text=said)
             self.say("Диктовка окончена.")
             self.dialog_until = time.monotonic() + config.DIALOG_S
             return True
@@ -367,24 +382,33 @@ class Assistant:
             tools.dictating = False
             log("система", "диктовка окончена: обращение по имени")
             return False
+        if is_filler(text):
+            log("фон", f"{text}  (междометие — не печатаю)")
+            return True
+        self._type_dictated(text, audio)
+        return True
+
+    def _type_dictated(self, text: str, audio):
+        from .tools import type_text
+
+        tools = self.brain.tools
         if self._who(audio) == "guest":
             log("фон", f"{text}  (чужой голос — не печатаю)")
-            return True
+            return
         newline = _norm(text) in config.DICTATION_NEWLINE
         piece = "\n" if newline else (" " if tools.typed else "") + text
         try:
-            where = type_text(piece)
+            where = type_text(piece, tools.dictation_window)
         except Exception as e:
             tools.dictating = False
             log("система", f"диктовка остановлена: {e}")
             self.say(f"Не получается печатать: {e}.")
-            return True
+            return
         tools.typed = 0 if newline else tools.typed + 1
         log("диктовка", f"{'(новая строка)' if newline else text}  → {where}")
         self.ui.emit("user", text=text)
         self.ui.emit("state", state="dialog")
         self.dialog_until = time.monotonic() + config.DICTATION_S
-        return True
 
     def respond_typed(self, text: str):
         """Сообщение из окна приложения: отвечаем и продолжаем разговор без обращения по имени."""
@@ -732,6 +756,9 @@ class Assistant:
                 log("фон", f"{text}  (междометие — пропускаю)")
                 continue
             who = self._who(audio)
+            if who == "guest" and config.GUESTS == "ignore":
+                log("фон", f"{text}  (чужой голос — гостям не отвечаю)")
+                continue
             # Продолжение запроса — только от того же человека, что задал его
             if glue and request and who == turn["who"]:
                 request = f"{glue} {request}"
