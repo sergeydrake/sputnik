@@ -259,6 +259,15 @@ class Brain:
         answer = ""
         retried = False
         try:
+            if confirmed := self.tools.confirmed():
+                # «Да» на вопрос-подтверждение: выполняем отложенный вызов сами, модель только перескажет итог
+                name, args = confirmed
+                call = {"function": {"name": name, "arguments": args}}
+                desc = f"{name}({json.dumps(args, ensure_ascii=False)})"
+                messages.append(self._add("assistant", "", stored=f"[вызов: {desc}]", tool_calls=[call]))
+                result = self.tools.call(name, args)
+                log("инструмент", f"{desc} → {result}  (подтверждено)")
+                messages.append(self._add("tool", result, stored=f"{name} → {result}", tool_name=name))
             for _ in range(config.MAX_TOOL_ROUNDS):
                 content, calls = "", []
                 messages, turn_start = self._fit(messages, turn_start)

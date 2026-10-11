@@ -20,6 +20,7 @@ dependencies = [
     "sounddevice>=0.5.6",
     "pycaw>=20240316; sys_platform == 'win32'",
     "python-xlib>=0.33 ; sys_platform == 'linux'",
+    "telethon>=1.40",
 ]
 
 [dependency-groups]
@@ -44,6 +45,7 @@ clone = [
 sputnik = "sputnik.main:main"
 sputnik-app = "sputnik.ui.app:main"
 sputnik-voice = "sputnik.voiceprep:main"
+sputnik-telegram = "sputnik.telegram:login"
 
 # окно без консоли (на Windows — sputnik-window.exe для ярлыка)
 [project.gui-scripts]

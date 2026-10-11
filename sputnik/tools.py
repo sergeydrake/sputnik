@@ -71,6 +71,9 @@ _GROUPS = {
                r"выключи комп|выключи ноут|выключени|выключай|перезагру|ребут|заряд|батаре|аккумулятор|диск|"
                r"свободн|места|буфер|скопир|копир|перескажи|переведи|диктов|диктую|диктуй|продикт|надикт|напечатай|"
                r"печатай|набери|пиши за мной|запиши в окно"),
+    "messages": ("отправить сообщение в Телеграм",
+                 {"send_message"},
+                 r"отправ|напиши|написать|сообщени|телеграм|телеге|телегу|tg\b|передай|скажи ему|скажи ей|пошли"),
     "web": ("интернет: погода, курсы валют, новости, чтение страниц и GitHub",
             {"weather", "read_page", "exchange_rate", "news"},
             r"погод|дожд|снег|температур|градус|прогноз|зонт|холодн|тепло|курс|доллар|евро|юан|валют|рубл|"
@@ -98,10 +101,13 @@ class Tools:
         self.active: set[str] = set()  # группы, которые модель видит в этом ответе
         self.turn = 0  # номер реплики пользователя
         self.said = ""  # последняя реплика пользователя: «да» для подтверждения проверяется по ней, а не по модели
-        self.pending: tuple[str, str, int] | None = None  # (что, над чем, номер реплики) ждёт подтверждения
+        # ждёт подтверждения: (что, над чем, номер реплики, (инструмент, параметры) — чтобы выполнить по «да»)
+        self.pending: tuple[str, str, int, tuple[str, dict]] | None = None
+        self._calling: tuple[str, dict] = ("", {})
         self.dictating = False  # речь пользователя печатается в активное окно (см. Assistant.run_voice)
         self.typed = 0  # сколько фраз напечатано в этой диктовке: между ними нужен пробел
         self.dictation_window: dict | None = None  # окно, выбранное в начале диктовки: печатаем только в него
+        self.outbox = ""  # текст сообщения, которое ждёт подтверждения
 
     def route(self, text: str):
         """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
@@ -127,6 +133,15 @@ class Tools:
         self.pending = None
         self.dictating = False
 
+    def confirmed(self) -> tuple[str, dict] | None:
+        """Пользователь только что ответил «да» на вопрос-подтверждение: вызов, который надо выполнить.
+
+        Выполняет его код, а не модель: модель на «да» иногда отвечает «отправлено», ничего не вызвав."""
+        p = self.pending
+        if p and self.turn == p[2] + 1 and _YES.search(self.said):
+            return p[3]
+        return None
+
     def visible(self) -> set[str]:
         names = set(CORE).union(*(GROUPS[g][1] for g in self.active))
         return names if self.allowed is None else names & self.allowed
@@ -143,6 +158,7 @@ class Tools:
             arguments = json.loads(arguments or "{}")
         if (group := group_of(name)) and group not in self.active:
             self.attach(group)  # модель знала инструмент по имени — подключаем его группу на следующий раунд
+        self._calling = (name, arguments)
         try:
             return _TOOLS[name][0](self, **arguments)
         except TypeError as e:
@@ -380,7 +396,7 @@ def _confirm(self: Tools, what: str, target: str, question: str) -> str | None:
     if p and p[0] == what and p[1] == target and self.turn == p[2] + 1 and _YES.search(self.said):
         self.pending = None
         return None
-    self.pending = (what, target, self.turn)
+    self.pending = (what, target, self.turn, self._calling)
     return (f"Не выполнено: нужно подтверждение. Задай пользователю дословно вопрос «{question}» и ничего больше. "
             f"Если он ответит «да», вызови этот инструмент ещё раз с теми же параметрами.")
 
@@ -754,6 +770,34 @@ def dictation(self: Tools, action: str, text: str = "", window: str = "") -> str
     where = _spoken_app(active) if active else "активное окно"
     return (f"Диктовка включена, текст пойдёт в {where}. Скажи дословно: «Печатаю в {where}. Диктуйте.» — "
             f"и больше ничего. Закончить — «конец диктовки». Отправляет пользователь сам.")
+
+
+# --- сообщения: Телеграм от имени владельца (sputnik/telegram.py) ---
+
+@tool("Отправить сообщение в Телеграм человеку или в чат от имени пользователя. Прежде чем отправить, "
+      "инструмент сам попросит подтверждения.",
+      to={"type": "string", "description": "Кому — как сказал пользователь («Ване», «маме», «в чат Семья»)"},
+      text={"type": "string", "description": "Текст сообщения дословно, без «передай, что»"})
+def send_message(self: Tools, to: str, text: str) -> str:
+    from . import telegram
+
+    text = text.strip()
+    if not text:
+        return "Ошибка: пустое сообщение."
+    who = re.sub(r"^(в\s+)?(чат|группу|группа)\s+", "", to.strip(), flags=re.I)
+    chat, similar = telegram.find(who)
+    if not chat:
+        if similar:
+            return f"Не уверен, кому именно: {', '.join(c['name'] for c in similar)}. Спроси пользователя."
+        return f"В Телеграме не нашёл «{to}». Спроси, как этот контакт записан."
+    p = self.pending
+    if p and p[0] == "send" and p[1] == str(chat["id"]):
+        text = self.outbox  # отправляем то, что пользователь подтвердил, а не пересказ модели
+    if (ask := _confirm(self, "send", str(chat["id"]), f"Кому: {chat['name']}. Текст: «{text}». Отправить?")):
+        self.outbox = text
+        return ask
+    telegram.send(chat, text)
+    return f"Отправлено в Телеграм: {chat['name']} — «{text}»."
 
 
 # --- интернет ---
