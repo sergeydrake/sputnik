@@ -16,7 +16,7 @@
 
 ## Установка на Windows и macOS
 
-Последняя версия — **v0.2.2** (11 октября 2026): установщики в [Releases](https://github.com/sergeydrake/sputnik/releases/latest),
+Последняя версия — **v0.2.3** (12 октября 2026): установщики в [Releases](https://github.com/sergeydrake/sputnik/releases/latest),
 что изменилось — в описании релиза.
 
 Установщики собирает GitHub Actions (`.github/workflows/build.yml`): Actions → «Сборка» → Run workflow,
