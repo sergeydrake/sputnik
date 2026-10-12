@@ -104,9 +104,11 @@ class Wake(unittest.TestCase):
 
 class Dialog(unittest.TestCase):
     def test_goodbye(self):
-        for text in ("Всё", "Спасибо, пока", "Отбой, сэр"):
+        for text in ("Всё", "Спасибо, пока", "Отбой, сэр", "Всё, отбой.", "Всё, давай пока.", "Давай, пока!",
+                     "Ну всё, отбой тогда", "Спутник, всё, спасибо", "Всё, до связи"):
             self.assertTrue(main.is_goodbye(text), text)
-        for text in ("Это всё?", "Пока нет", "Пока не надо"):
+        for text in ("Это всё?", "Пока нет", "Пока не надо", "Всё хорошо", "Давай", "Всё, давай дальше",
+                     "Давай пока музыку включим", "Спасибо"):
             self.assertFalse(main.is_goodbye(text), text)
 
 

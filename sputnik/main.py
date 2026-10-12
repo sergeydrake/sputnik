@@ -32,16 +32,27 @@ def _norm(text: str) -> str:
 _POLITE = {"спасибо", "сэр", "ладно", "ну", "всего", "доброго", config.WAKE_WORD}
 
 
+# Слова, которые можно добавить к прощанию: «всё, давай пока», «ну всё, отбой тогда».
+_BYE_FILLER = _POLITE | {"давай", "так", "тогда", "ок", "окей", "ага"}
+_BYE_PHRASES = sorted((p.split() for p in config.DIALOG_END), key=len, reverse=True)
+
+
 def is_goodbye(text: str) -> bool:
-    """«Спасибо, всё», «Отбой, сэр», «Пока!» — да; «Пока не надо», «Это всё?» — нет."""
+    """«Спасибо, всё», «Всё, отбой», «Давай пока!» — да; «Пока не надо», «Всё хорошо», «Это всё?» — нет.
+    Фраза целиком должна состоять из прощаний и слов-связок, и хотя бы одно прощание в ней есть."""
     if text.rstrip().endswith("?"):
         return False
     words = _norm(text).split()
-    while words and words[0] in _POLITE:
-        words.pop(0)
-    while words and words[-1] in _POLITE:
-        words.pop()
-    return " ".join(words) in config.DIALOG_END
+    found, i = False, 0
+    while i < len(words):
+        phrase = next((p for p in _BYE_PHRASES if words[i:i + len(p)] == p), None)
+        if phrase:
+            found, i = True, i + len(phrase)
+        elif words[i] in _BYE_FILLER:
+            i += 1
+        else:
+            return False
+    return found
 
 
 def is_reset(text: str) -> bool:
