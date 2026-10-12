@@ -200,9 +200,9 @@ def main():
     for k in range(int(tl["duration"] / bar)):
         t = k * bar
         sec = section(t)
-        bright = {"intro": 500 + 400 * k, "verse": 1400, "skills": 1800, "emotions": 2200, "skins": 2400,
+        bright = {"intro": 500 + 400 * k, "verse": 1400, "skills": 1800, "pc": 2000, "emotions": 2200, "skins": 2400,
                   "privacy": 1100, "finale": 2600, "end": 900}[sec]
-        gain = {"intro": 0.25 + 0.15 * k, "verse": 0.45, "skills": 0.4, "emotions": 0.45, "skins": 0.45,
+        gain = {"intro": 0.25 + 0.15 * k, "verse": 0.45, "skills": 0.4, "pc": 0.42, "emotions": 0.45, "skins": 0.45,
                 "privacy": 0.6, "finale": 0.55, "end": 0.6}[sec]
         T.add("music", t, pad_chord(CHORDS[k % 4], bar + 0.1, bright), gain)
 
@@ -224,9 +224,9 @@ def main():
         if sec == "privacy" and k % 2:
             continue
         T.add("drums", t, kick(), 0.9)
-        if sec in ("skills", "emotions", "skins", "finale") and k % 2 == 1:
+        if sec in ("skills", "pc", "emotions", "skins", "finale") and k % 2 == 1:
             T.add("drums", t, clap(), 0.35, pan=0.05)
-        if sec in ("skills", "emotions", "skins", "finale", "verse"):
+        if sec in ("skills", "pc", "emotions", "skins", "finale", "verse"):
             T.add("drums", t + beat / 2, hat(), 0.18 if sec == "verse" else 0.25, pan=0.3)
     # арпеджио в сцене умений: шестнадцатые по звукам аккорда, стерео «пинг-понг»
     for k in range(int(S["skills"] / (beat / 4)), int(S["emotions"] / (beat / 4))):

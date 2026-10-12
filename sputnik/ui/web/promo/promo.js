@@ -245,6 +245,21 @@ function overlay(t, skin) {
     card(t, a + 0.15, a + 2, { ...c, y: 1330, accent });
   }
 
+  // управление компьютером: на каждые две доли — умение и пример просьбы
+  if (t >= S.pc && t < S.emotions) {
+    const k = life(t, S.pc, S.emotions, 0.2, 0.25);
+    text("УПРАВЛЯЕТ КОМПЬЮТЕРОМ", W / 2, 230, { size: 34, weight: 600, color: MIST, spacing: 14, alpha: k });
+    const step = 2 * beat;
+    const i = Math.min(Math.floor((t - S.pc) / step), tl.pc.length - 1);
+    const [label, example] = tl.pc[i];
+    const a = S.pc + i * step;
+    const kk = k * life(t, a, a + step, 0.12, 0.12);
+    const pop = 1.25 - 0.25 * easeOut(seg(t, a, a + 0.25));
+    const fit = fitScale(label, 130, "Cormorant Garamond", 500, 14, 960);
+    text(label, W / 2, 1240, { size: 130, font: "Cormorant Garamond", weight: 500, color: accent, spacing: 14, alpha: kk, glow: 36, scale: pop * fit });
+    text(example, W / 2, 1400, { size: 46, weight: 600, color: CREAM, alpha: kk * seg(t, a + 0.08, a + 0.25) });
+  }
+
   // эмоции: подпись меняется на каждую долю
   if (t >= S.emotions && t < S.skins) {
     const i = Math.floor((t - S.emotions) / beat);
