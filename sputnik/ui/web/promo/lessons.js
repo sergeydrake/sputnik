@@ -298,6 +298,12 @@ function updateFace(t, dt) {
     face.__scene = s;
     face.setEmotion(EMOTION[s.kind] || "нейтрально", (s.end - s.start) + 1);
   }
+  // «глаза улыбаются или удивляются» — лицо показывает это прямо на словах
+  const show = s.lines.find((l) => l.id === "who2" && t >= l.t && t < l.t + l.duration);
+  if (show) {
+    const name = ["радость", "удивление", "радость", "ирония"][Math.floor((t - show.t) / 1.3) % 4];
+    if (face.emotion !== name) face.setEmotion(name, 1.5);
+  }
   const target = faceTarget(s);
   const k = 1 - Math.exp(-2.2 * dt); // плавно, без рывков между сценами
   face.cam = face.cam || { ...target };
