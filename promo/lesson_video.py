@@ -98,6 +98,29 @@ SCENES = [
 ]
 
 
+def trim_tail(audio: np.ndarray, rate: int, gap_s: float = 0.12, max_tail_s: float = 0.35) -> np.ndarray:
+    """Клон иногда дописывает после фразы короткий лишний звук («…робот. По»): тишина, потом всплеск.
+    Если в конце после паузы от gap_s остаётся меньше max_tail_s звука — отрезаем его вместе с паузой."""
+    win = rate // 100
+    n = len(audio) // win
+    if n < 10:
+        return audio
+    rms = np.sqrt((audio[: n * win].reshape(n, win) ** 2).mean(axis=1))
+    loud = rms > 0.02 * rms.max()
+    end = int(np.flatnonzero(loud)[-1]) + 1 if loud.any() else n
+    i = end - 1
+    while i > 0 and loud[i]:  # начало последнего звучащего куска
+        i -= 1
+    tail = end - (i + 1)
+    j = i
+    while j > 0 and not loud[j]:  # пауза перед ним
+        j -= 1
+    gap = i - j
+    if gap * 0.01 >= gap_s and tail * 0.01 <= max_tail_s and j > 0.5 * n:
+        return audio[: (j + 1) * win + int(0.04 * rate)]
+    return audio
+
+
 def voice():
     """Озвучить реплики клоном (только новые или изменённые) и записать движения губ."""
     from promo.make_voice import trim_silence
@@ -116,7 +139,8 @@ def voice():
             continue
         v = v or Voice()
         # каждое предложение отдельно и ровная пауза между ними: внутри одной фразы клон паузы почти не делает
-        parts = [trim_silence(v.synth(p).astype(np.float32), v.rate) for p in re.split(r"(?<=[.!?…])\s+", text) if p]
+        parts = [trim_tail(trim_silence(v.synth(p).astype(np.float32), v.rate), v.rate)
+                 for p in re.split(r"(?<=[.!?…])\s+", text) if p]
         pause = np.zeros(int(SENTENCE_PAUSE * v.rate), dtype=np.float32)
         audio = np.concatenate([x for part in parts for x in (part, pause)][:-1])
         sf.write(VOICE / f"{key}.wav", audio, v.rate)
