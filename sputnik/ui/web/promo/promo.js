@@ -1,14 +1,15 @@
 // Рекламный ролик Спутника: настоящие облики из окна + титры, покадрово (1080×1920, 30 кадров/с).
 // Кадры забирает promo/render.py: promo.start(timeline, lines), затем promo.frame() → JPEG (data URL).
-// Все три облика (маска, золотая сетка, планета) живут одновременно и двигаются синхронно; в кадр идёт
-// активный — так смена облика в сцене «Три облика» происходит без рывка.
+// Все четыре облика (спутник, маска, золотая сетка, планета) живут одновременно и двигаются синхронно; в кадр
+// идёт активный — так смена облика в сцене «Четыре облика» происходит без рывка.
 import { Face } from "../face.js";
 import { OrbFace } from "../orb.js";
+import { SputnikFace } from "../sputnik.js";
 
 const W = 1080, H = 1920;
 const GOLD = "#C9973B", GOLD_LIGHT = "#E9C27A", CREAM = "#F3E3C3", MIST = "#C6CDE0";
 const BLUE_LIGHT = "#8fd3ff", BLUE = "#3d8bff";
-const SKIN_NAMES = { classic: "ЗОЛОТАЯ СЕТКА", orb: "ПЛАНЕТА", mask: "СИНЯЯ МАСКА" };
+const SKIN_NAMES = { sputnik: "СПУТНИК", classic: "ЗОЛОТАЯ СЕТКА", orb: "ПЛАНЕТА", mask: "СИНЯЯ МАСКА" };
 
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x));
 const seg = (t, a, b) => clamp((t - a) / (b - a)); // 0…1 на отрезке [a, b]
@@ -270,10 +271,10 @@ function overlay(t, skin) {
     text("ВОСЕМЬ ВЫРАЖЕНИЙ ЛИЦА", W / 2, 1660, { size: 30, weight: 600, color: MIST, spacing: 10, alpha: life(t, S.emotions, S.skins, 0.3, 0.3) });
   }
 
-  // три облика: название текущего, подпись «меняются в настройках», три точки-индикатора
+  // облики: название текущего, подпись «меняются в настройках», точки-индикаторы
   if (t >= S.skins && t < S.privacy) {
     const k = life(t, S.skins, S.privacy, 0.2, 0.3);
-    text("ТРИ ОБЛИКА", W / 2, 230, { size: 34, weight: 600, color: MIST, spacing: 14, alpha: k });
+    text("ЧЕТЫРЕ ОБЛИКА", W / 2, 230, { size: 34, weight: 600, color: MIST, spacing: 14, alpha: k });
     const shows = tl.skin_show;
     const cur = shows.findLastIndex(([, a]) => t >= a);
     const [name, a0] = shows[cur];
@@ -285,7 +286,7 @@ function overlay(t, skin) {
       ctx.save();
       ctx.globalAlpha = k * (i === cur ? 1 : 0.35);
       ctx.fillStyle = i === cur ? accentOf(n) : MIST;
-      ctx.beginPath(); ctx.arc(W / 2 + (i - 1) * 46, 1625, i === cur ? 10 : 7, 0, Math.PI * 2); ctx.fill();
+      ctx.beginPath(); ctx.arc(W / 2 + (i - (shows.length - 1) / 2) * 46, 1625, i === cur ? 10 : 7, 0, Math.PI * 2); ctx.fill();
       ctx.restore();
     });
     text("меняются в настройках — сразу", W / 2, 1700, { size: 38, weight: 400, color: MIST, alpha: k * seg(t, S.skins + 0.4, S.skins + 0.9) });
@@ -379,6 +380,7 @@ window.promo = {
       mask: new Face(makeCanvas(), head, { ...opts, look: "mask" }),
       classic: new Face(makeCanvas(), head, { ...opts, look: "classic" }),
       orb: new OrbFace(makeCanvas(), head, opts),
+      sputnik: new SputnikFace(makeCanvas(), head, opts),
     };
     for (const face of Object.values(faces)) {
       face.assembleAt = (t) => easeOut(seg(t, 0.1, 2.6));

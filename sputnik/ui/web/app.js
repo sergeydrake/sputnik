@@ -201,7 +201,7 @@ function setup(ev) {
 function stageUpdate(st) {
   setSkin(st.skin);
   const { side } = stageView(document, st);
-  face.offsetX = side ? -11 : 0;
+  face.offsetX = side ? -15 : 0;
 }
 
 // Облики по порядку — так же их выбирают клавишами 1–4 на уроке (sputnik/lesson.py, SKIN_ORDER)
@@ -221,8 +221,10 @@ function setSkin(name) {
   }
   skin = name;
   try {
-    face = name === "orb" ? new OrbFace(canvas, head) : name === "sputnik" ? new SputnikFace(canvas, head)
-      : new Face(canvas, head, { look: name });
+    // на сцене урока лицо мельче: рядом картинки, ракета, карта
+    const opts = STAGE ? { distance: 1.3 } : {};
+    face = name === "orb" ? new OrbFace(canvas, head, opts) : name === "sputnik" ? new SputnikFace(canvas, head, opts)
+      : new Face(canvas, head, { look: name, ...opts });
   } catch (e) { // нет WebGL (сломанный драйвер): окно работает и без лица
     console.log(`лицо не нарисовать: ${e.message}`);
     face = NULL_FACE;
@@ -445,6 +447,7 @@ function stageMain() {
     if (Object.keys(demo).length > 4 || demo.picture || demo.cards) setTimeout(() => stageUpdate(demo), 300);
     if (params.has("level")) setTimeout(() => stageLevel(+params.get("level")), 400);
     if (params.has("sub")) subtitle(params.get("sub"), "assistant", 1e9);
+    if (params.has("still")) face.assemble = 1;
   }
 }
 

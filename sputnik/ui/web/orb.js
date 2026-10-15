@@ -197,7 +197,7 @@ export class OrbFace {
     this.renderer.setSize(w, h, false);
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
-    this.camera.position.z = 62 * Math.max(1, 0.9 / this.camera.aspect);
+    this.camera.position.z = 62 * (this.opts.distance || 1) * Math.max(1, 0.9 / this.camera.aspect); // distance: сцена урока — лицо мельче
     this.camera.updateProjectionMatrix();
     this.sky?.resize(this.camera.aspect);
   }

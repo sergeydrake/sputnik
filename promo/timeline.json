@@ -5,8 +5,8 @@
   "duration": 42,
   "bpm": 120,
   "sections": {"intro": 0, "verse": 4, "skills": 9, "pc": 17, "emotions": 21, "skins": 25, "privacy": 29, "finale": 35, "end": 37},
-  "skin_main": "orb",
-  "skin_show": [["classic", 25.0], ["mask", 26.33], ["orb", 27.66]],
+  "skin_main": "sputnik",
+  "skin_show": [["classic", 25.0], ["mask", 26.0], ["orb", 27.0], ["sputnik", 28.0]],
   "voice": [
     {"id": "hello", "t": 4.25},
     {"id": "home", "t": 7.25},
@@ -19,7 +19,7 @@
     {"id": "bye", "t": 35.5}
   ],
   "impacts": [4.0, 35.0, 37.0],
-  "whooshes": [9.0, 11.0, 13.0, 15.0, 17.0, 21.0, 25.0, 26.33, 27.66, 29.0, 33.0],
+  "whooshes": [9.0, 11.0, 13.0, 15.0, 17.0, 21.0, 25.0, 26.0, 27.0, 28.0, 29.0, 33.0],
   "blips": [9.15, 11.15, 13.15, 15.15, 17.15, 18.15, 19.15, 20.15, 33.5],
   "risers": [[1.5, 4.0], [33.0, 35.0]],
   "ticks_from": 21.0,

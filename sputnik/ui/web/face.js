@@ -255,7 +255,7 @@ export class Face {
     this.composer.setSize(w, h);
     this.camera.aspect = w / h;
     // В узком окне голова должна целиком помещаться по ширине
-    this.camera.position.z = 62 * Math.max(1, 0.9 / this.camera.aspect);
+    this.camera.position.z = 62 * (this.opts.distance || 1) * Math.max(1, 0.9 / this.camera.aspect); // distance: сцена урока — лицо мельче
     this.camera.updateProjectionMatrix();
     this.sky?.resize(this.camera.aspect);
   }
