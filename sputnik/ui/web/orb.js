@@ -310,6 +310,8 @@ export class OrbFace {
     this.group.rotation.z = 0.02 * Math.sin(t * 0.17) + m.tilt;
     this.group.position.y = 0.2 * Math.sin(t * 1.2);
     this.group.position.x = damp(this.group.position.x, this.offsetX, 4, dt);
+    // сдвинутое вбок лицо камера видит сбоку, и кажется, что оно смотрит в сторону, — поворачиваем его к зрителю
+    this.group.rotation.y += Math.atan2(-this.group.position.x, this.camera.position.z);
     this.ring.rotation.y += dt * (0.08 + (st.spin ? 0.6 : 0));
     this.ring.position.copy(this.group.position);
 
