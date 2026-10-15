@@ -289,6 +289,94 @@ def main():
             if self.assistant:
                 self.assistant.set_muted(muted)
 
+        # --- урок (sputnik/lesson.py) ---
+
+        @Slot()
+        def lessonList(self):
+            from .. import lesson
+
+            items = []
+            for path in lesson.lesson_files():
+                item = {"name": path.stem, "title": path.stem, "builtin": path.parent == lesson.BUILTIN_DIR}
+                try:
+                    script = lesson.parse(path.read_text(encoding="utf-8"), path.stem)
+                    item.update(title=script.title, steps=len(script.steps), section=script.section)
+                except Exception as e:
+                    item["error"] = str(e)
+                items.append(item)
+            self.emit("lessons", items=items, folder=str(lesson.USER_DIR))
+
+        @Slot(str)
+        def lessonOpen(self, name: str):
+            if not self.assistant:
+                self.emit("log", text="Ещё загружаюсь, секунду.")
+                return
+            try:
+                self.assistant.open_lesson(name)
+            except Exception as e:
+                self.emit("lesson_error", name=name, text=str(e))
+
+        @Slot()
+        def lessonPrepare(self):
+            if self.assistant and self.assistant.lesson:
+                self.assistant.lesson.command("prepare")
+
+        @Slot(bool)
+        def lessonStart(self, rehearsal: bool):
+            a = self.assistant
+            if not (a and a.lesson):
+                return
+            a.start_lesson(rehearsal)
+            open_stage(a.lesson.script.skin)
+
+        @Slot()
+        def lessonStage(self):
+            """Окно для телевизора закрыли посреди урока — открыть снова, урок продолжается с того же места."""
+            a = self.assistant
+            if a and a.lesson and a.lesson.running:
+                open_stage(a.lesson.skin)
+                a.lesson.emit()
+
+        @Slot()
+        def lessonStop(self):
+            if self.assistant and self.assistant.lesson:
+                self.assistant.lesson.stop()
+            close_stage()
+
+        @Slot()
+        def lessonClose(self):
+            if self.assistant:
+                self.assistant.close_lesson()
+            close_stage()
+
+        @Slot(str, str)
+        def lessonKey(self, name: str, arg: str):
+            lesson = self.assistant and self.assistant.lesson
+            if lesson and (lesson.running or name in ("play", "resynth", "hush", "goto")):
+                lesson.command(name, arg or None)
+
+        @Slot(bool)
+        def lessonListen(self, on: bool):
+            if self.assistant and self.assistant.lesson:
+                self.assistant.lesson.listen(on)
+
+        @Slot()
+        def lessonSync(self):
+            if self.assistant and self.assistant.lesson:
+                self.assistant.lesson.emit()
+            else:
+                self.emit("lesson", open=False, running=False)
+
+        @Slot()
+        def lessonFolder(self):
+            from PySide6.QtCore import QUrl
+            from PySide6.QtGui import QDesktopServices
+
+            from .. import lesson
+
+            lesson.USER_DIR.mkdir(parents=True, exist_ok=True)
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(lesson.USER_DIR)))
+
     bridge = Bridge()
     # Системные сообщения о загрузке и сбоях — в журнал разговора, остальное только в лог-файл.
     LOG_HOOKS.append(lambda who, text: who == "система" and bridge.system_log
@@ -322,6 +410,49 @@ def main():
     view.load(url)
     window.setCentralWidget(view)
     window.show()
+
+    # Сцена урока: второе окно для телевизора или проектора — только лицо Спутника и картинки.
+    # Если подключён второй экран, сцена открывается на нём во весь экран; иначе — обычным окном.
+    stage: dict = {"window": None}
+
+    def open_stage(skin: str):
+        if stage["window"] and stage["window"].isVisible():
+            return
+        close_stage()  # сцену закрыли крестиком посреди урока — открываем заново
+        w = QMainWindow()
+        w.setWindowTitle("Спутник — урок")
+        w.setWindowIcon(icon)
+        w.setStyleSheet("background: #050A16;")
+        sview = QWebEngineView()
+        sview.setPage(Page(sview))
+        sview.settings().setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
+        sview.page().setBackgroundColor(Qt.GlobalColor.black)
+        schannel = QWebChannel(sview.page())
+        schannel.registerObject("bridge", bridge)
+        sview.page().setWebChannel(schannel)
+        surl = QUrl.fromLocalFile(str(WEB / "index.html"))
+        surl.setQuery(f"stage=1&look={skin}")
+        sview.load(surl)
+        w.setCentralWidget(sview)
+        other = [s for s in app.screens() if s is not window.screen()]
+        if other:
+            w.setGeometry(other[0].geometry())
+            w.show()
+            w.windowHandle().setScreen(other[0])
+            w.showFullScreen()
+        else:
+            w.resize(1280, 720)
+            w.show()
+        QShortcut(QKeySequence(Qt.Key.Key_F11), w, lambda: w.showNormal() if w.isFullScreen() else w.showFullScreen())
+        stage.update(window=w, channel=schannel)
+        window.activateWindow()  # клавиши ведущего — в окне на ноутбуке
+
+    def close_stage():
+        w = stage.get("window")
+        if w:
+            stage.update(window=None, channel=None)
+            w.close()
+            w.deleteLater()
 
     def run():
         try:

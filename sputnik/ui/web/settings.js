@@ -143,6 +143,7 @@ export class SettingsPanel {
     const body = el("div", { className: "settings-body" },
       this.section("Облик",
         this.cards("skin", [
+          { id: "sputnik", title: "Спутник", about: "Первый спутник Земли: блестящий шар с четырьмя антеннами" },
           { id: "classic", title: "Золотая сетка", about: "Лицо из золотых точек и линий" },
           { id: "mask", title: "Синяя маска", about: "Маска из синего пунктира, дорожки как на плате" },
           { id: "orb", title: "Планета", about: "Шар из звёздной пыли с глазами-огоньками" },

@@ -3,6 +3,7 @@
 import hashlib
 import os
 import re
+import threading
 from pathlib import Path
 
 import numpy as np
@@ -199,6 +200,8 @@ class Voice:
         # Клон синтезирует фразу целиком (~0,4 от её длительности): длинную фразу режем на куски,
         # чтобы первый звук появился быстрее, а следующий кусок готовился, пока играет текущий.
         # Совсем короткие куски клон произносит хуже — их склеиваем с соседними.
+        # Синтез по одному: фразы урока готовятся заранее, пока Спутник может отвечать в разговоре.
+        self._lock = threading.Lock()
         clone = config.TTS_ENGINE == "clone"
         self.max_chunk = 60 if clone else 0
         self.min_chunk = 15 if clone else 0
@@ -218,18 +221,31 @@ class Voice:
                 merged.append(part)
         return merged
 
-    def synth(self, text: str) -> np.ndarray | None:
+    def _cached_path(self, text: str) -> Path | None:
+        text = clean(text, latin=config.TTS_ENGINE in ("clone", "eleven"))
+        return self._cache / f"{hashlib.sha1(text.encode()).hexdigest()}.npy" if self._cache else None
+
+    def cached(self, text: str) -> bool:
+        """Фраза уже озвучена и лежит в кеше (у Piper кеша нет — он и так говорит сразу)."""
+        path = self._cached_path(text)
+        return path is None or path.exists()
+
+    def synth(self, text: str, keep: bool = False, fresh: bool = False) -> np.ndarray | None:
+        """keep — сохранить в кеш фразу любой длины (фразы урока); fresh — озвучить заново, даже если она
+        уже есть в кеше (не понравилось ударение или интонация)."""
         text = clean(text, latin=config.TTS_ENGINE in ("clone", "eleven"))
         if not re.search(r"[0-9а-яА-ЯёЁ]", text):
             return None
         if not self._cache:
-            return self._engine(text)
+            with self._lock:
+                return self._engine(text)
 
         cached = self._cache / f"{hashlib.sha1(text.encode()).hexdigest()}.npy"
-        if cached.exists():
+        if cached.exists() and not fresh:
             return np.load(cached)
         try:
-            audio = self._engine(text)
+            with self._lock:
+                audio = self._engine(text)
         except Exception as e:
             if not self._fallback:
                 raise
@@ -239,7 +255,7 @@ class Voice:
             import soxr
 
             return soxr.resample(self._fallback(text), self._fallback.rate, self.rate).astype(np.float32)
-        if len(text) <= 40:
+        if len(text) <= 40 or keep:
             cached.parent.mkdir(parents=True, exist_ok=True)
             np.save(cached, audio)
         return audio

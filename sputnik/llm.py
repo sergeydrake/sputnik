@@ -50,6 +50,12 @@ _TAG = re.compile(r"\[\s*([а-яёА-ЯЁ ]{3,24}?)\s*\]\s*")
 _SAD_WORDS = re.compile(r"к сожалению|соболезн|умер|погиб|жаль|увы", re.IGNORECASE)
 
 
+# Детский режим урока: вопросы и ответы на эти темы — не для Спутника, а для взрослых (config.KID_DUNNO)
+KID_BLOCK = re.compile(
+    r"\b(?:(?:умр|умир|смерт|мёртв|мертв|убива|убить|убил|войн|оружи|пистолет|болез|бол[её]ет|страшн|ужас|"
+    r"секс|пьян|алкогол|сигарет|наркот|религ|политик|президент|деньг)\w*|кров(?:ь|и|ью)|бог(?:а|у|ом|е)?)\b", re.I)
+
+
 # Старая пометка о перебивании: могла остаться в истории разговора, модель повторяла её вслух.
 _INTERRUPT_NOTE = re.compile(r"\(\s*пользователь перебил\s*\)", re.IGNORECASE)
 
@@ -115,18 +121,21 @@ def _emoji(c: str) -> bool:
 class Brain:
     """Диалог с LLM. Текущий разговор — в self.history, всё остальное — в долговременной памяти."""
 
-    def __init__(self, memory: "Memory", guest: bool = False):
+    def __init__(self, memory: "Memory", guest: bool = False, kid: bool = False):
         from .tools import GUEST_TOOLS
 
         self.memory = memory
         # Гость (чужой голос): своя история, без долговременной памяти и личных инструментов;
         # его слова не записываются в память и не становятся «фактами о пользователе».
+        # Ребёнок на уроке (kid): как гость, но совсем без инструментов и со своим промптом.
+        self.kid = kid
+        guest = guest or kid
         self.guest = guest
         self._guest_ids = 0
         self.history: list[dict] = []  # {"role", "content", "id"} — id реплики в памяти
         self.summary = ""  # сводка начала разговора, который уже не помещается в историю
         self.dialog = self._new_dialog_id()
-        self.tools = Tools(memory, llm=self._complete, allowed=GUEST_TOOLS if guest else None)
+        self.tools = Tools(memory, llm=self._complete, allowed=set() if kid else GUEST_TOOLS if guest else None)
         self._buf = ""
         # Предложения последних ответов: маленькая модель, однажды повторившись, начинает копировать
         # свою же фразу в каждый ответ (видит её в истории). Повтор не произносим и не пишем в историю.
@@ -152,6 +161,11 @@ class Brain:
         return datetime.now().strftime("%Y%m%d-%H%M%S-%f")
 
     def _system(self) -> str:
+        if self.kid:
+            parts = [config.KID_PROMPT]
+            if self.on_emotion and config.EMOTIONS_ON:
+                parts.append(config.EMOTION_PROMPT.replace("{congrats}", "Ура, поздравляю!"))
+            return "\n\n".join(parts)
         # Дату и время даём словами и в начале: в конце промпта модель их чаще искажает.
         # Цифрами — для инструментов (напоминание «в семь вечера» → at="19:00").
         character = config.phrase("character")
@@ -262,7 +276,7 @@ class Brain:
         self.tools.route(text)
         self._said = (self._said + [[]])[-REPEAT_ANSWERS - 1:]
         self._repeats, self._promises = [], []
-        self._asked_personal = self.guest and bool(groups_for(text) & {"time", "notes"} or
+        self._asked_personal = self.guest and not self.kid and bool(groups_for(text) & {"time", "notes"} or
                                                     re.search(r"\b(?:запомн|запиш|напомн)", text, re.I))
         self._spoken_count = 0
         self._fresh = bool(_REPEAT_ASKED.search(text))
@@ -289,7 +303,7 @@ class Brain:
                 log("инструмент", f"{desc} → {result}  (подтверждено)")
                 messages.append(self._add("tool", result, stored=f"{name} → {result}", tool_name=name))
                 called = True
-            elif query := music_request(text):
+            elif not self.kid and (query := music_request(text)):
                 # «Включи песню …»: ищем и включаем сами, модель только перескажет итог
                 wait = random.choice(config.phrase("wait"))
                 yield _drop_sir(wait) if self.guest else wait
@@ -343,6 +357,9 @@ class Brain:
                     if self._promises and not self._spoken_count:  # выбросили всё, что модель сказала
                         self._promises.append("")
                         yield config.GUEST_CANT
+                    if self.kid and not self._spoken_count:  # всё выброшено как недетское или ответа нет
+                        yield config.KID_DUNNO
+                        answer = config.KID_DUNNO
                     break
                 # Интернет отвечает не сразу: если модель молча ушла за данными — предупредим.
                 if not content.strip() and not self._spoken_count and any(c["function"]["name"] in SLOW for c in calls):
@@ -431,7 +448,8 @@ class Brain:
             "stream": True,
             "think": False,
             "keep_alive": "30m",
-            "options": {"temperature": config.LLM_TEMPERATURE, "num_ctx": config.LLM_CTX},
+            # детям — без фантазий: ниже температура
+            "options": {"temperature": 0.3 if self.kid else config.LLM_TEMPERATURE, "num_ctx": config.LLM_CTX},
         }
         with self._client.stream("POST", "/api/chat", json=payload) as resp:
             resp.raise_for_status()
@@ -454,7 +472,12 @@ class Brain:
             if self._repeated(s) and not self._fresh:
                 self._repeats.append(s.strip())
                 continue
-            if self.guest and not self._timer_set and _PROMISE.search(strip_tags(s)):
+            if self.kid and KID_BLOCK.search(strip_tags(s)):
+                from .main import log
+
+                log("модель", f"детский режим — фраза не для детей, пропускаю: {strip_tags(s).strip()}")
+                continue
+            if self.guest and not self.kid and not self._timer_set and _PROMISE.search(strip_tags(s)):
                 # Записать и напомнить гостю нечем: такое обещание — неправда. Если он об этом просил —
                 # честный ответ (один раз), иначе фраза просто не звучит.
                 self._promises.append(s.strip())

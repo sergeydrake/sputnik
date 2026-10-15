@@ -15,6 +15,9 @@
     <div class="status" id="status"><span class="dot"></span><span id="status-text">Загрузка…</span></div>
     <button class="guest-badge" id="guest" hidden title="Это я — нажмите, если Спутник не узнал ваш голос">Гость · это я</button>
     <div class="spacer"></div>
+    <button class="icon" id="toggle-lesson" title="Урок: Спутник ведёт занятие по сценарию">
+      <svg viewBox="0 0 24 24"><path d="M2 9l10-5 10 5-10 5z"/><path d="M6 11v5c3 2.5 9 2.5 12 0v-5M22 9v6"/></svg>
+    </button>
     <button class="icon" id="toggle-log" title="Журнал разговора">
       <svg viewBox="0 0 24 24"><path d="M4 5h16M4 10h16M4 15h10M4 20h7"/></svg>
     </button>
@@ -66,6 +69,14 @@
       </button>
     </form>
   </footer>
+
+  <div id="stage-pic"></div>
+  <div id="stage-cards"></div>
+  <div id="stage-launch"></div>
+  <div id="stage-maze"></div>
+  <div id="stage-banner"></div>
+  <div id="stage-choices"></div>
+  <div id="lesson" class="lesson-desk"></div>
 
   <div id="toasts"></div>
   <div id="demo" hidden></div>

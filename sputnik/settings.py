@@ -24,7 +24,7 @@ FIELDS = {
     "emotions": ("EMOTIONS_ON", config.EMOTIONS_ON),
     "emotion_strength": (None, "normal"),   # quiet | normal | bright — сила выражений лица
     "sky": (None, "normal"),                # off | quiet | normal — космический фон
-    "skin": (None, "classic"),              # classic | mask | orb — облик лица
+    "skin": (None, "sputnik"),              # sputnik | classic | mask | orb — облик лица
     "lip_delay": ("LIP_DELAY", config.LIP_DELAY),
     "system_log": (None, True),             # системные строки в журнале разговора
     "voice_id": ("VOICE_ID", config.VOICE_ID),

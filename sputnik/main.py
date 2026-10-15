@@ -151,6 +151,7 @@ class Assistant:
         self._spoken: list[tuple[float, str]] = []  # что Спутник говорил недавно — чтобы узнать своё эхо
         self.dialog_until = 0.0  # до какого момента идёт разговор; 0 — разговора нет
         self.always_listen = False  # реагировать на любую речь, без обращения по имени
+        self.lesson = None  # открытый в окне урок (sputnik/lesson.py)
         if speak:
             from .audio import Speaker
             from .tts import Voice
@@ -273,7 +274,8 @@ class Assistant:
 
     def _reminder_loop(self):
         while True:
-            if self._enrolling.is_set():  # голос Спутника не должен попасть в образец голоса владельца
+            # голос Спутника не должен попасть в образец голоса владельца; на уроке напоминания ждут конца урока
+            if self._enrolling.is_set() or self.lesson and self.lesson.running:
                 time.sleep(1)
                 continue
             for rid, kind, text, due in self.memory.reminders(due_before=time.time()):
@@ -303,20 +305,23 @@ class Assistant:
         self.brain.add_assistant(phrase)  # чтобы «отложи на десять минут» было понятно, о чём речь
         self.dialog_until = time.monotonic() + config.DIALOG_S  # ответить можно без обращения
 
-    def respond(self, text: str, guest: bool = False) -> str:
+    def respond(self, text: str, guest: bool = False, brain=None) -> str:
         """Ответить и вернуть текст ответа. LLM генерирует предложения, следующее синтезируется,
-        пока играет текущее. guest — говорит не владелец (см. sputnik/voiceid.py)."""
+        пока играет текущее. guest — говорит не владелец (см. sputnik/voiceid.py); brain — свой мозг
+        (детский режим урока)."""
         self._interrupted.clear()
         self._turn_text, self._turn_played = text, False
-        brain = self.guest_brain if guest else self.brain
-        self.ui.emit("user", text=text, guest=guest)
+        brain = brain or (self.guest_brain if guest else self.brain)
+        self.ui.emit("user", text=text, guest=guest or brain.guest)
         self.ui.emit("state", state="thinking")
-        if is_reset(text):
+        if brain.kid:  # на уроке — только модель в детском режиме, без команд и навыков взрослого Спутника
+            pass
+        elif is_reset(text):
             brain.reset()
             answer = config.phrase("reset")
             self.say(answer)
             return answer
-        if answer := skills.handle(text):
+        elif answer := skills.handle(text):
             brain.remember(text, answer)
             self.say(answer)
             return answer
@@ -494,6 +499,34 @@ class Assistant:
         self.brain.end_dialog()
         self.guest_brain.end_dialog()
         self.ui.emit("state", state="idle")
+
+    # --- урок ---
+
+    def open_lesson(self, name: str):
+        """Открыть урок в окне: можно листать шаги, слушать и готовить фразы. Идёт он после start_lesson."""
+        from . import lesson
+
+        script = lesson.load(name)
+        self.close_lesson()
+        self.lesson = lesson.Lesson(self, script)
+        self.lesson.emit()
+        return self.lesson
+
+    def start_lesson(self, rehearsal: bool):
+        if not self.lesson:
+            return
+        self.interrupt()
+        self.dialog_until = 0.0
+        self.brain.end_dialog()
+        self.guest_brain.end_dialog()
+        self.lesson.start(rehearsal)
+
+    def close_lesson(self):
+        if self.lesson:
+            self.lesson.close()
+            self.lesson.kid_brain.end_dialog()
+            self.lesson = None
+            self.ui.emit("lesson", open=False, running=False)
 
     def close(self):
         log("система", "сохраняю память…")
@@ -720,6 +753,13 @@ class Assistant:
                                                     else config.DIALOG_S)
 
         while True:
+            if self.lesson and self.lesson.running:
+                # Урок: микрофон пишет, только пока ведущий держит пробел, — ответ выбирает сценарий
+                if turn["worker"]:
+                    turn["worker"].join()
+                self.lesson.run_mic(mic, recognizer)
+                mic.clear()
+                continue
             if self._enroll.is_set():
                 if turn["worker"]:
                     turn["worker"].join()
@@ -740,7 +780,7 @@ class Assistant:
                     self.brain.end_dialog()
                     self.guest_brain.end_dialog()
                 continue
-            if self.muted:
+            if self.muted or self.lesson and self.lesson.running:
                 continue
             barged = turn["busy_start"] and can_barge()
             # Когда фраза началась: слушатель может отставать от микрофона, если распознавание было занято.

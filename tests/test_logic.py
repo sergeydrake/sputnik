@@ -14,7 +14,7 @@ os.environ["SPUTNIK_MEMORY_DB"] = os.path.join(_TMP, "memory.db")
 os.environ["SPUTNIK_NOTES_FILE"] = os.path.join(_TMP, "notes.md")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sputnik import llm, main, memory, skills, telegram, tools, tts, wake  # noqa: E402
+from sputnik import lesson, llm, main, memory, skills, telegram, tools, tts, wake  # noqa: E402
 
 main.log = lambda *args: None  # журнал в тестах не нужен
 
@@ -263,6 +263,149 @@ class Consolidation(unittest.TestCase):
     def test_delete_when_asked(self):
         self.assertEqual(self.consolidate("Забудь, где я живу"), [])
 
+
+
+class Lessons(unittest.TestCase):
+    def test_builtin_lessons_parse(self):
+        files = lesson.lesson_files()
+        self.assertTrue(files)
+        for path in files:
+            script = lesson.parse(path.read_text(encoding="utf-8"), path.stem)
+            self.assertTrue(script.steps, path)
+            self.assertTrue(script.phrases(), path)
+            self.assertFalse([p for p in script.phrases() if "{" in p], path)  # все подстановки заменены
+
+    def test_space_lesson(self):
+        script = lesson.load("космос")
+        kinds = {s.kind for s in script.steps}
+        self.assertEqual(kinds, {"say", "quiz", "game", "skin", "free", "launch", "freeze"})
+        self.assertEqual(script.skin, "sputnik")
+
+    def test_errors_have_line(self):
+        cases = {
+            "## Шаг\nвид: танец": 2,
+            "## Шаг\nкартинка: динозавр": 2,
+            "## Шаг\nскажи: Привет, {имя}!": 2,
+            "название: Урок\n\n## Загадка\nвид: загадка\nскажи: Кто я?": 3,
+            "## Шаг\nпросто строка": 2,
+            "## Шаг\nцвет: синий": 2,
+            "название: пусто": 1,
+        }
+        for text, line in cases.items():
+            with self.assertRaises(lesson.ScriptError, msg=text) as err:
+                lesson.parse(text)
+            self.assertEqual(err.exception.line, line, text)
+
+    def test_variables_and_lists(self):
+        script = lesson.parse("папа: папа Маши\n## Шаг\nскажи: Меня научил {папа}!\nскажи: Игра! {папа} — робот.\n"
+                              "ответы: луна, месяц\nподсказка: раз\nподсказка: два")
+        step = script.steps[0]
+        self.assertEqual(step.say, ["Меня научил папа Маши!", "Игра! Папа Маши — робот."])
+        self.assertEqual(step.kind, "quiz")  # «ответы» без «вид: загадка»
+        self.assertEqual(step.answers, ["луна", "месяц"])
+        self.assertEqual(step.hints, ["раз", "два"])
+
+    def test_correct_answers(self):
+        yes = [("Луна!", ["луна"]), ("это луну", ["луна"]), ("Месяц", ["луна", "месяц"]),
+               ("Гагарина", ["гагарин"]), ("юрий гагарин", ["юрий гагарин"]), ("Звезды", ["звёзды"]),
+               ("ракета летит", ["ракета"]), ("Солнышко", ["солнце", "солнышко"]), ("Космонавты", ["космонавт"])]
+        no = [("Солнце", ["луна"]), ("юрий", ["юрий гагарин"]), ("", ["луна"]), ("лук", ["луна"]),
+              ("земляника", ["земля"]), ("кот", ["космонавт"])]
+        for heard, answers in yes:
+            self.assertTrue(lesson.is_correct(heard, answers), heard)
+        for heard, answers in no:
+            self.assertFalse(lesson.is_correct(heard, answers), heard)
+
+    def test_pictures_match_art(self):
+        art = (Path(lesson.__file__).parent / "ui" / "web" / "art.js").read_text(encoding="utf-8")
+        import re
+        drawn = set(re.findall(r'^  "([^"]+)": svg\(', art, re.M))
+        self.assertEqual(drawn, set(lesson.PICTURES))
+
+    def test_sounds(self):
+        for name in lesson.SOUNDS:
+            audio = lesson.sound(name)
+            self.assertGreater(len(audio), 1000)
+            self.assertLessEqual(float(abs(audio).max()), 1.0)
+
+    def test_extra_lessons(self):
+        self.assertEqual(lesson.load("ракета-к-луне").section, "Дополнительно")
+        story = lesson.load("сказка")
+        choices = [s for s in story.steps if s.kind == "choice"]
+        self.assertEqual(len(choices), 2)
+        for s in choices:
+            for _, title in s.options:
+                self.assertGreaterEqual(story.find(title), 0, title)
+
+    def test_mazes_solvable(self):
+        """Цель на каждой карте достижима в обход астероидов."""
+        for path in lesson.lesson_files():
+            for step in lesson.parse(path.read_text(encoding="utf-8")).steps:
+                if step.kind != "maze":
+                    continue
+                grid = step.maze
+                start = next((r, c) for r, row in enumerate(grid) for c, x in enumerate(row) if x == "R")
+                seen, todo = {start}, [start]
+                while todo:
+                    r, c = todo.pop()
+                    for dr, dc in lesson._DIRS.values():
+                        n = (r + dr, c + dc)
+                        if 0 <= n[0] < len(grid) and 0 <= n[1] < len(grid[0]) and n not in seen and grid[n[0]][n[1]] != "A":
+                            seen.add(n)
+                            todo.append(n)
+                self.assertTrue(any(grid[r][c] == "T" for r, c in seen), step.title)
+
+    def test_maze_commands(self):
+        cases = {
+            "вверх": (["up"], ""), "Вправо, вправо!": (["right", "right"], ""),
+            "два раза вправо потом вверх": (["right", "right", "up"], ""),
+            "вниз три раза": (["down", "down", "down"], ""), "налево и наверх": (["left", "up"], ""),
+            "вправо пуск": (["right"], "run"), "сотри": ([], "undo"), "давай заново": ([], "clear"),
+            "привет": ([], ""), "Поехали!": ([], "run"),
+        }
+        for text, want in cases.items():
+            self.assertEqual(lesson.maze_commands(text), want, text)
+
+    def test_new_kind_errors(self):
+        cases = {
+            "## М\nвид: маршрут\nкарта: Р . .": 1,  # нет цели
+            "## М\nвид: маршрут\nкарта: Р . Ц\nкарта: . .": 1,  # строки разной длины
+            "## М\nвид: маршрут\nкарта: Р ? Ц": 3,
+            "## В\nвид: выбор\nвариант: Туда → Нет такого\nвариант: Сюда → В": 1,
+            "## В\nвид: выбор\nвариант: только один": 3,
+            "## З\nвид: запуск\nотсчёт: 50": 3,
+            "## Ш\nдальше: Куда-то": 1,
+        }
+        for text, line in cases.items():
+            with self.assertRaises(lesson.ScriptError, msg=text) as err:
+                lesson.parse(text)
+            self.assertEqual(err.exception.line, line, text)
+        self.assertEqual(lesson.parse("## А\nдальше: конец\n## Б\nскажи: б").steps[0].goto, "конец")
+
+    def test_music_file_missing(self):
+        lesson.USER_DIR.mkdir(parents=True, exist_ok=True)
+        path = lesson.USER_DIR / "проверка-музыки.txt"
+        path.write_text("## Замри\nвид: замри\nмузыка: нет-такого.mp3\n", encoding="utf-8")
+        try:
+            with self.assertRaises(lesson.ScriptError) as err:
+                lesson.load("проверка-музыки")
+            self.assertIn("нет-такого.mp3", str(err.exception))
+        finally:
+            path.unlink()
+
+    def test_music(self):
+        music = lesson.dance_music()
+        self.assertGreater(len(music), 24000 * 10)
+        self.assertLess(float(abs(music).max()), 1.0)
+        self.assertEqual(len(lesson.music_clip(6.5)), int(6.5 * 24000))
+
+    def test_kid_block(self):
+        self.assertTrue(llm.KID_BLOCK.search("а люди умирают в космосе?"))
+        self.assertFalse(llm.KID_BLOCK.search("а на Луне есть люди?"))
+        self.assertFalse(llm.KID_BLOCK.search("какого цвета Марс"))
+        self.assertTrue(llm.KID_BLOCK.search("а у роботов есть кровь?"))
+        for text in ("у космонавтов есть кровать?", "кто такие богатыри", "Бог есть?"):
+            self.assertEqual(bool(llm.KID_BLOCK.search(text)), text.startswith("Бог"), text)
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,7 +1,10 @@
 // Связь окна с Python-ядром Спутника (QWebChannel). Без Qt страница открывается в демо-режиме.
 import { Face, EMOTIONS } from "./face.js";
 import { OrbFace } from "./orb.js";
+import { SputnikFace } from "./sputnik.js";
 import { SettingsPanel } from "./settings.js";
+import { LessonDesk, bindLessonKeys, stageLevel, stageView } from "./lesson.js";
+import { SKIN_ART } from "./art.js";
 
 const $ = (id) => document.getElementById(id);
 const STATUS = {
@@ -11,7 +14,31 @@ const STATUS = {
 
 let face, bridge = null, muted = false, state = "loading";
 let sayTimers = [];
-let panel, head, skin = "classic", applyLog = () => {};
+let panel, head, skin = "sputnik", applyLog = () => {};
+const params = new URLSearchParams(location.search);
+// ?stage — окно урока для телевизора: только лицо, картинки и выбор облика (см. lesson.js)
+const STAGE = params.has("stage");
+let desk = null;
+
+// Пока идёт урок, лицо в главном окне не рисуется: оно есть на сцене, а видеокарта ноутбука одна.
+const NULL_FACE = {
+  setState() {}, speak() {}, stopSpeaking() {}, setEmotion() {}, dispose() {}, sky: { setLevel() {} },
+  offsetX: 0, emotionScale: 1, state: "idle",
+};
+function pauseFace() {
+  if (face === NULL_FACE) return;
+  face.dispose();
+  face = NULL_FACE;
+}
+function resumeFace() {
+  if (face !== NULL_FACE) return;
+  const fresh = $("face").cloneNode(false);
+  $("face").replaceWith(fresh);
+  face = null;
+  setSkin(skin);
+  face.sky.setLevel(skyLevel);
+  applyLog();
+}
 
 function setState(name) {
   state = name;
@@ -88,7 +115,7 @@ function setMuted(value) {
 function handle(ev) {
   switch (ev.type) {
     case "state": setState(ev.state); break;
-    case "user": addMessage("user", ev.text, ev.guest); subtitle(ev.text, "user"); break;
+    case "user": addMessage("user", ev.text, ev.guest); if (!STAGE) subtitle(ev.text, "user"); break;
     case "guest": $("guest").hidden = !ev.on; break;
     case "enroll": enroll(ev); break;
     case "setup": setup(ev); break;
@@ -107,6 +134,12 @@ function handle(ev) {
     case "log": addMessage("system", ev.text); break;
     case "history": ev.messages.forEach(([kind, text]) => addMessage(kind, text)); break;
     case "settings": applyLocal(ev.values); panel.update(ev.values, ev.options); break;
+    case "lessons": desk?.onLessons(ev); break;
+    case "lesson_error": desk?.onError(ev); break;
+    case "lesson_level": if (STAGE) stageLevel(ev.level); else desk?.onLevel(ev.level); break;
+    case "lesson":
+      if (STAGE) { if (ev.stage) stageUpdate(ev.stage); } else desk?.onLesson(ev);
+      break;
   }
 }
 
@@ -164,9 +197,19 @@ function setup(ev) {
   $("setup-detail").textContent = (ev.detail || "").replace(/(\d)\.(\d)/g, "$1,$2");
 }
 
-// Облик лица: золотая сетка, синяя маска или планета. Старое лицо останавливается, холст — новый.
+// Сцена урока: облик, картинка (лицо отодвигается влево) и карточки выбора облика
+function stageUpdate(st) {
+  setSkin(st.skin);
+  const { side } = stageView(document, st);
+  face.offsetX = side ? -11 : 0;
+}
+
+// Облики по порядку — так же их выбирают клавишами 1–4 на уроке (sputnik/lesson.py, SKIN_ORDER)
+const SKINS = ["sputnik", "classic", "mask", "orb"];
+
+// Облик лица: первый спутник, золотая сетка, синяя маска или планета. Старое лицо останавливается, холст — новый.
 function setSkin(name) {
-  name = ["classic", "mask", "orb"].includes(name) ? name : "classic";
+  name = SKINS.includes(name) ? name : "sputnik";
   if (face && name === skin) return;
   let canvas = $("face");
   const prev = face;
@@ -177,7 +220,13 @@ function setSkin(name) {
     canvas = fresh;
   }
   skin = name;
-  face = name === "orb" ? new OrbFace(canvas, head) : new Face(canvas, head, { look: name });
+  try {
+    face = name === "orb" ? new OrbFace(canvas, head) : name === "sputnik" ? new SputnikFace(canvas, head)
+      : new Face(canvas, head, { look: name });
+  } catch (e) { // нет WebGL (сломанный драйвер): окно работает и без лица
+    console.log(`лицо не нарисовать: ${e.message}`);
+    face = NULL_FACE;
+  }
   if (prev) {
     face.sky.setLevel(skyLevel);
     face.emotionScale = prev.emotionScale;
@@ -267,8 +316,8 @@ function demoPanel() {
 
 async function main() {
   head = await (await fetch("head.json")).json();
-  const params = new URLSearchParams(location.search);
-  setSkin(params.get("look") || "classic"); // ?look=classic|mask|orb — облик при запуске
+  setSkin(params.get("look") || "sputnik"); // ?look=sputnik|classic|mask|orb — облик при запуске
+  if (STAGE) return stageMain();
   const narrow = () => window.innerWidth < 860;
   let logHidden = narrow() || params.has("nolog");
   let settingsOpen = params.has("settings");
@@ -306,7 +355,14 @@ async function main() {
   $("stop").onclick = interrupt;
   $("guest").onclick = () => { bridge?.confirmOwner(); $("guest").hidden = true; };
   $("mic").onclick = () => { setMuted(!muted); bridge?.setMuted(muted); };
+  desk = new LessonDesk($("lesson"), () => bridge, {
+    onRunning: (on) => { if (on) pauseFace(); else resumeFace(); },
+  });
+  $("toggle-lesson").onclick = () => (desk.visible ? desk.hide() : desk.show());
+  bindLessonKeys(window, () => bridge, () => desk.visible && desk.running);
+  if (params.has("lessondemo")) lessonDemo();
   window.addEventListener("keydown", (e) => {
+    if (desk.visible) { if (e.key === "Escape") desk.hide(); return; } // клавиши — пульту урока
     if (e.key === "Escape") { $("input").blur(); interrupt(); }
     // набор с клавиатуры — в строку сообщения, если пользователь не печатает в другом поле (настройки)
     else if (e.key.length === 1 && !e.ctrlKey && !e.altKey && !e.metaKey
@@ -323,7 +379,7 @@ async function main() {
   } else {
     setTimeout(() => setState("dialog"), 1500);
     panel.update({ style: "butler", model: "sputnik-tlite", tts: "clone", always_listen: false, pause_ms: 1000,
-      smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "classic", emotions: true, emotion_strength: "normal", sky: "normal",
+      smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "sputnik", emotions: true, emotion_strength: "normal", sky: "normal",
       lip_delay: 0.12, system_log: true, voice_id: true, guests: "answer", dialog_s: 40 }, {
       styles: [{ id: "butler", title: "Дворецкий", about: "На «вы» и «сэр», невозмутимо, с тонкой британской иронией" },
         { id: "friend", title: "Друг", about: "На «ты», тепло и по-простому, как старый приятель" },
@@ -362,6 +418,50 @@ async function main() {
     if (params.has("sat")) face.sky.trigger("sat", +params.get("sat"));
     if (params.has("sky")) face.sky.setLevel(params.get("sky"));
   }
+}
+
+// Окно урока для телевизора: лицо, субтитры, картинки. Клавиши ведущего работают и здесь.
+function stageMain() {
+  document.body.classList.add("stage");
+  $("stage-cards").innerHTML = SKINS.map((k, i) =>
+    `<div class="sc-card" data-skin="${k}"><div class="sc-num">${i + 1}</div>${SKIN_ART[k]}</div>`).join("");
+  bindLessonKeys(window, () => bridge, () => true);
+  if (window.qt?.webChannelTransport) {
+    new QWebChannel(qt.webChannelTransport, (channel) => {
+      bridge = channel.objects.bridge;
+      bridge.event.connect((s) => handle(JSON.parse(s)));
+      bridge.lessonSync();
+    });
+  } else {
+    // без Qt: ?stage&pic=ракета или ?stage&cards — проверка вёрстки сцены в браузере
+    setState("dialog");
+    const demo = { skin: params.get("look") || "orb", picture: params.get("pic") || "", caption: params.get("cap") || "",
+      cards: params.has("cards") };
+    if (params.has("launch")) demo.launch = { phase: params.get("launch") || "count", n: 7, attempt: 1 };
+    if (params.has("freeze")) demo.freeze = { phase: params.get("freeze") || "dance", round: 2, rounds: 5 };
+    if (params.has("maze")) demo.maze = { map: [[".", ".", "A", "T"], [".", "A", ".", "."], ["R", ".", ".", "."]],
+      target: "луна", pos: [2, 1], dir: "right", program: ["right", "right", "right", "up", "up"], at: 0, phase: params.get("maze") || "run" };
+    if (params.has("choice")) demo.choices = [{ text: "Летим на Луну!", picture: "луна" }, { text: "Летим к Сатурну!", picture: "сатурн" }];
+    if (Object.keys(demo).length > 4 || demo.picture || demo.cards) setTimeout(() => stageUpdate(demo), 300);
+    if (params.has("level")) setTimeout(() => stageLevel(+params.get("level")), 400);
+    if (params.has("sub")) subtitle(params.get("sub"), "assistant", 1e9);
+  }
+}
+
+// ?lessondemo — пульт урока с примером (для проверки вёрстки и снимков в руководстве)
+function lessonDemo() {
+  const script = { name: "космос", title: "Космос и как устроен робот", skin: "orb", steps: [
+    { title: "Прилёт", kind: "say", kind_ru: "реплика", say: ["Бип-бип! Здравствуйте, ребята!", "Я Спутник. Я прилетел к вам из космоса."], picture: "спутник", answer_picture: "", notes: ["Включите звук погромче."], answers: [], hints: [], correct: [], commands: [], skin: "", sound: "бип" },
+    { title: "Загадка про Луну", kind: "quiz", kind_ru: "загадка", say: ["Ночью по небу гуляю, тускло землю освещаю. Кто я?"], picture: "", answer_picture: "луна", notes: [], answers: ["луна", "месяц"], hints: ["Она бывает круглой, а бывает как рогалик."], correct: ["Правильно, это Луна!"], commands: [], skin: "", sound: "" },
+    { title: "Зарядка «Спутник говорит»", kind: "game", kind_ru: "зарядка", say: ["А теперь зарядка!"], picture: "", answer_picture: "", notes: [], answers: [], hints: [], correct: [], commands: ["Спутник говорит: прыгаем!", "Хлопаем!", "Спутник говорит: присели!"], skin: "", sound: "" },
+  ] };
+  script.steps = script.steps.map((st) => ({ count: 10, rounds: 5, maze: [], target: "луна", options: [], goto: "", ...st }));
+  const running = params.get("lessondemo") === "run";
+  desk.show();
+  desk.onLesson({ open: true, running, rehearsal: false, script, index: running ? 1 : -1, sub: 0, answered: true,
+    hint_no: 1, status: running ? "waiting" : "ready", heard: "это луна", verdict: "verno", elapsed: 452,
+    prep: { done: 12, total: 30, busy: params.has("busy"), missing: 18 }, voice: true,
+    stage: { skin: "orb", picture: "луна", caption: "Луна", cards: false, running } });
 }
 
 main();

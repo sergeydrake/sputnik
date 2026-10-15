@@ -320,6 +320,7 @@ export class OrbFace {
     u.uSpin.value = damp(u.uSpin.value, st.spin ? 1 : 0, 3, dt);
     this.core.material.opacity = 0.35 * glow * ease;
 
+    this.update?.(t, dt, { ease, glow, mouth: mo, spin: u.uSpin.value }); // облик на основе этого (sputnik.js)
     this.sky.update(t, dt, this.group);
     this.onBeforeRender?.(t, dt);
     this.composer.render(dt);
