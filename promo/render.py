@@ -19,6 +19,10 @@ def main():
     p.add_argument("--every", type=int, default=1, help="сохранять каждый N-й кадр")
     p.add_argument("--until", type=float, default=None, help="остановиться на этой секунде")
     p.add_argument("--out", default=str(ROOT / "build" / "frames"))
+    # другой ролик (promo/lesson_video.py): своя страница, сценарий и реплики
+    p.add_argument("--page", default=str(PAGE))
+    p.add_argument("--timeline", default=str(ROOT / "timeline.json"))
+    p.add_argument("--lines", default=str(ROOT / "build" / "voice" / "lines.json"))
     args = p.parse_args()
 
     from PySide6.QtCore import QTimer, QUrl
@@ -26,8 +30,8 @@ def main():
     from PySide6.QtWebEngineWidgets import QWebEngineView
     from PySide6.QtWidgets import QApplication
 
-    timeline = json.loads((ROOT / "timeline.json").read_text(encoding="utf-8"))
-    lines = json.loads((ROOT / "build" / "voice" / "lines.json").read_text(encoding="utf-8"))
+    timeline = json.loads(Path(args.timeline).read_text(encoding="utf-8"))
+    lines = json.loads(Path(args.lines).read_text(encoding="utf-8"))
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
     for old in out.glob("*.jpg"):
@@ -38,7 +42,7 @@ def main():
     s = view.settings()
     s.setAttribute(QWebEngineSettings.WebAttribute.LocalContentCanAccessFileUrls, True)
     s.setAttribute(QWebEngineSettings.WebAttribute.WebGLEnabled, True)
-    view.resize(405, 720)
+    view.resize(timeline["width"] * 3 // 8, timeline["height"] * 3 // 8)
     view.setWindowTitle("Спутник — рендер ролика")
     view.show()
 
@@ -88,7 +92,7 @@ def main():
         poll_ready()
 
     view.loadFinished.connect(loaded)
-    view.load(QUrl.fromLocalFile(str(PAGE)))
+    view.load(QUrl.fromLocalFile(str(Path(args.page).resolve())))
     sys.exit(app.exec())
 
 
