@@ -623,7 +623,7 @@ END:VCALENDAR
         self.assertIsInstance(found[0]["start"], datetime)
 
     def test_tool(self):
-        t = tools.Tools(memory.Memory(Path(self.dir.name) / "m.db"), lambda p: "")
+        t = tools.Tools(memory.Memory(Path(_TMP) / "calendar.db"), lambda p: "")
         t.said = "когда день рождения"
         self.assertIn("23.10", t.call("calendar", {"query": "день рождения"}))
         t.said = "что у меня во вторник"  # день из слов, а не из даты модели
