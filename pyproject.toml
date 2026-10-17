@@ -1,6 +1,6 @@
 [project]
 name = "sputnik"
-version = "0.2.4"
+version = "0.2.5"
 description = "Локальный голосовой ассистент Спутник: GigaAM + Ollama + CosyVoice 3"
 requires-python = ">=3.12,<3.13"
 dependencies = [
