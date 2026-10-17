@@ -350,6 +350,8 @@ async function main() {
   panel.actions = {
     enroll: () => { bridge?.startEnroll(); enroll({ status: "listen", step: 1, total: 5, phrase: "…" }); },
     forget: () => bridge?.forgetVoice(),
+    renameCommand: (oldName, newName) => bridge?.renameCommand(oldName, newName),
+    deleteCommand: (name) => bridge?.deleteCommand(name),
   };
   $("messages").innerHTML = '<div class="empty">Скажите «Спутник, …» или напишите внизу</div>';
 
@@ -390,6 +392,9 @@ async function main() {
       models: [{ name: "sputnik-tlite", size_gb: 5.0, note: "T-lite с исправленным шаблоном — рекомендуется" }, { name: "llama3.2", size_gb: 2.0, note: "" }],
       voices: [{ id: "clone", title: "Клон", about: "CosyVoice 3, голос из voices/jarvis.wav" }, { id: "piper", title: "Piper", about: "Быстрее и легче, голос Дмитрий" }],
       voice: { available: true, enrolled: params.has("enrolled"), date: "2026-10-10 03:40" },
+      commands: params.has("commands") ? [
+        { name: "доброе утро", steps: "сказать «Доброе утро.»; погода: Москва; новости; курс USD" },
+        { name: "рабочий режим", steps: "открыть Телеграм; включить «lo-fi»; громкость 30 процентов" }] : [],
     });
     // ?enrolldemo=2 — карточка записи образца на этом шаге; ?scroll — раздел настроек прокручен вниз
     if (params.has("enrolldemo")) enroll({ status: params.get("enrolldemo") === "done" ? "done" : "listen", step: +params.get("enrolldemo") || 1,

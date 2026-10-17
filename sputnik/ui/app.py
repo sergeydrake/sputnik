@@ -165,7 +165,7 @@ def main():
     sys.stderr = _Tee(sys.__stderr__ if sys.__stderr__ and sys.__stderr__.isatty() else None, log_file)
     print(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} запуск окна ===", flush=True)
 
-    from .. import settings
+    from .. import commands, settings
     from ..main import LOG_HOOKS, Assistant, log
 
     # Сохранённые настройки окна; аргументы командной строки действуют поверх них на один запуск.
@@ -238,7 +238,20 @@ def main():
             options = _options()
             options["voice"] = (self.assistant.voice_status() if self.assistant and not args.no_voice
                                 else {"enrolled": False, "available": False})
+            options["commands"] = [{"name": c["name"], "steps": commands.readback(c["steps"])} for c in commands.load()]
             self.emit("settings", values=values, options=options)
+
+        @Slot(str)
+        def deleteCommand(self, name: str):
+            if commands.remove(name):
+                log("система", f"команда «{name}» удалена")
+            self._send_settings()
+
+        @Slot(str, str)
+        def renameCommand(self, old: str, new: str):
+            if commands.rename(old, new):
+                log("система", f"команда «{old}» теперь называется «{commands.clean_name(new)}»")
+            self._send_settings()
 
         @Slot()
         def startEnroll(self):

@@ -16,7 +16,7 @@ os.environ["SPUTNIK_MEMORY_DB"] = os.path.join(_TMP, "memory.db")
 os.environ["SPUTNIK_NOTES_FILE"] = os.path.join(_TMP, "notes.md")
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from sputnik import lesson, llm, main, memory, skills, telegram, tools, tts, wake  # noqa: E402
+from sputnik import commands, lesson, llm, main, memory, skills, telegram, tools, tts, wake  # noqa: E402
 
 main.log = lambda *args: None  # журнал в тестах не нужен
 
@@ -456,6 +456,87 @@ class LoneWord(unittest.TestCase):
             self.assertTrue(main.is_lone_word(word), word)
         for text in ("Да.", "Нет.", "Хочу", "Спасибо.", "Стоп.", "Погода?", "Таймер", "Анекдот!", "Расскажи сказку"):
             self.assertFalse(main.is_lone_word(text), text)
+
+
+class Commands(unittest.TestCase):
+    def setUp(self):
+        commands.FILE = Path(_TMP) / "commands-test.json"
+        commands.FILE.unlink(missing_ok=True)
+        self.planned = [{"say": "Доброе утро."}, {"tool": "set_timer", "args": {"minutes": 25}},
+                        {"tool": "computer", "args": {"action": "shutdown", "minutes": 30}},
+                        {"tool": "weather", "args": {"city": "Москва"}}]
+        self.teacher = commands.Teacher(lambda text: list(self.planned), tools.is_yes)
+
+    def test_teach_list_forget(self):
+        t = self.teacher
+        self.assertIsNone(t.handle("Какая погода?"))
+        self.assertIn("Как назовём", t.handle("Спутник, научись новой команде"))
+        self.assertIn("«рабочий режим»", t.handle("Рабочий режим."))
+        reply = t.handle("скажи доброе утро, таймер на 25 минут, выключи комп и погода")
+        self.assertIn("таймер на 25 мин; выключить компьютер через 30 мин; погода: Москва", reply)
+        self.assertIn("Запомнил", t.handle("Да"))
+        self.assertEqual(commands.find("рабочий режим, пожалуйста")["name"], "рабочий режим")
+        self.assertEqual(commands.find("Давай рабочий режим!")["name"], "рабочий режим")
+        self.assertIsNone(commands.find("включи рабочий режим кондиционера"))
+        self.assertIn("«рабочий режим»", t.handle("Какие команды ты знаешь?"))
+        self.assertIn("Забыл", t.handle("забудь команду рабочий режим"))
+        self.assertEqual(commands.load(), [])
+
+    def test_one_phrase_and_cancel(self):
+        t = self.teacher
+        self.assertIn("Сохранить?", t.handle("Научись: когда я скажу «отбой», скажи спокойной ночи и выключи компьютер"))
+        self.assertEqual(t.name, "отбой")
+        self.assertIn("не сохраняю", t.handle("Нет"))
+        self.assertIsNone(commands.find("отбой"))
+        t.handle("научись")
+        self.assertIn("отменяю", t.handle("отмена"))
+        self.assertEqual(t.stage, "")
+
+    def test_verbatim(self):
+        self.assertEqual(commands.verbatim("Бодое утро!", "скажи бодрое утро, поставь таймер"), "Бодрое утро.")
+        self.assertEqual(commands.verbatim("Хорошего дня", "открой почту"), "Хорошего дня")
+
+    def test_run_with_confirmation(self):
+        brain = llm.Brain(memory.Memory(Path(_TMP) / "commands.db"))
+        calls = []
+
+        def call(name, args):
+            calls.append(name)
+            brain.tools._calling = (name, args)
+            if name == "computer":
+                return tools._confirm(brain.tools, "shutdown", "30", "Мне выключить компьютер?")
+            return "ok"
+
+        brain.tools.call = call
+        brain.tools.route("отбой")
+        messages = []
+        gen = brain._run_command("отбой", self.planned, messages)
+        said = []
+        try:
+            while True:
+                said.append(next(gen))
+        except StopIteration as stop:
+            spoken, ran = stop.value
+        self.assertEqual(said, ["Доброе утро."])
+        self.assertEqual(calls, ["set_timer", "computer"])  # дальше — только после «да»
+        self.assertTrue(ran)
+        self.assertEqual(messages[0]["content"], "Доброе утро.")  # модель знает, что это уже сказано
+        self.assertEqual(brain.tools.command_rest, ("отбой", self.planned[3:]))
+        brain.tools.route("нет")
+        self.assertTrue(brain.tools.declined())
+
+        # «да» на вопрос: опасный шаг выполняет код, затем оставшиеся шаги команды; модель только пересказывает
+        brain._stream = lambda messages, tools=True: iter([("Готово.", None)])
+        calls[:] = []
+        list(brain._run_command("отбой", self.planned, []))
+        self.assertEqual(list(brain.ask("Да")), ["Готово."])
+        self.assertEqual(calls, ["set_timer", "computer", "computer", "weather"])
+        self.assertIsNone(brain.tools.command_rest)
+
+        # Выученная команда целиком: фразу говорит код, модель её не повторяет
+        commands.add("доброе утро", [{"say": "Доброе утро."}, {"tool": "set_timer", "args": {"minutes": 25}}])
+        brain._stream = lambda messages, tools=True: iter([("Доброе утро! Таймер поставлен.", None)])
+        self.assertEqual(list(brain.ask("Доброе утро!")), ["Доброе утро.", "Таймер поставлен."])
 
 
 if __name__ == "__main__":

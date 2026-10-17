@@ -13,8 +13,8 @@ from typing import TYPE_CHECKING
 import httpx
 from num2words import num2words
 
-from . import config
-from .tools import PRIVATE, SLOW, Tools, groups_for, music_request
+from . import commands, config
+from .tools import PRIVATE, SLOW, Tools, all_schemas, groups_for, is_yes, music_request
 
 if TYPE_CHECKING:
     from .memory import Memory
@@ -118,6 +118,10 @@ def _emoji(c: str) -> bool:
     return (unicodedata.category(c) in ("So", "Cs") and ord(c) >= 0x2190) or c in "\u200d\ufe0f"
 
 
+def _words(text: str) -> str:
+    return " ".join(re.findall(r"[а-яёa-z0-9]+", strip_tags(text).lower()))
+
+
 class Brain:
     """Диалог с LLM. Текущий разговор — в self.history, всё остальное — в долговременной памяти."""
 
@@ -144,6 +148,7 @@ class Brain:
         self._promises: list[str] = []  # невыполнимые обещания гостю, выброшенные в текущем ответе
         self._asked_personal = self._timer_set = False  # гость просил записать или напомнить; таймер поставлен
         self._spoken_count = 0
+        self._command_said: set[str] = set()  # фразы выученной команды в этом ответе
         self._fresh = False  # в этом ответе есть свежие данные (инструменты) или просьба повторить
         self.on_emotion = None  # окно приложения: показать выражение лица (см. config.EMOTION_PROMPT)
         self._client = httpx.Client(base_url=config.OLLAMA_URL, timeout=httpx.Timeout(120, connect=5))
@@ -152,6 +157,9 @@ class Brain:
         self._bg_lock = threading.Lock()
         self._history_lock = threading.Lock()
         self._threads: list[threading.Thread] = []
+        # Выученные команды («научись») — только у владельца
+        self.teacher = None if guest else commands.Teacher(
+            lambda steps: commands.plan(self._client, all_schemas(), steps), is_yes)
         # Разговоры, которые не успели закрепить (программа упала или её закрыли) — закрепляем сейчас.
         for dialog in [] if guest else memory.pending_dialogs():
             self._background(self._consolidate, dialog, "", True)
@@ -240,6 +248,8 @@ class Brain:
             dialog, summary, had_messages = self.dialog, self.summary, bool(self.history)
             self.dialog, self.summary, self.history = self._new_dialog_id(), "", []
         self.tools.forget_routes()
+        if self.teacher:
+            self.teacher.reset()
         self._said = []
         if had_messages and not self.guest:
             self._background(self._consolidate, dialog, summary, True)
@@ -274,6 +284,12 @@ class Brain:
 
         self._add("user", text)
         self.tools.route(text)
+        rest, self.tools.command_rest = self.tools.command_rest, None  # шаги команды после «да», если ждали его
+        if self.teacher and (reply := self.teacher.handle(text)) is not None:
+            log("команды", f"обучение: {self.teacher.stage or 'готово'}")
+            yield reply
+            self._add("assistant", reply)
+            return
         self._said = (self._said + [[]])[-REPEAT_ANSWERS - 1:]
         self._repeats, self._promises = [], []
         self._asked_personal = self.guest and not self.kid and bool(groups_for(text) & {"time", "notes"} or
@@ -292,8 +308,15 @@ class Brain:
 
         answer = ""
         retried = False
+        rounds = range(config.MAX_TOOL_ROUNDS + 1)
+        self._command_said = set()
         try:
-            if confirmed := self.tools.confirmed():
+            if self.tools.declined():
+                answer = random.choice(config.phrase("declined"))
+                answer = _drop_sir(answer) if self.guest else answer
+                yield answer
+                rounds = range(0)
+            elif confirmed := self.tools.confirmed():
                 # «Да» на вопрос-подтверждение: выполняем отложенный вызов сами, модель только перескажет итог
                 name, args = confirmed
                 call = {"function": {"name": name, "arguments": args}}
@@ -303,6 +326,18 @@ class Brain:
                 log("инструмент", f"{desc} → {result}  (подтверждено)")
                 messages.append(self._add("tool", result, stored=f"{name} → {result}", tool_name=name))
                 called = True
+                if rest:  # подтвердили опасный шаг выученной команды — выполняем её до конца
+                    yield from self._run_command(*rest, messages)
+                    rounds = range(config.MAX_TOOL_ROUNDS, config.MAX_TOOL_ROUNDS + 1)
+            elif self.teacher and (cmd := commands.find(text)):
+                # Выученная команда: шаги выполняет код; модель (без инструментов) только перескажет итог
+                log("команды", f"«{cmd['name']}»: {commands.readback(cmd['steps'])}")
+                said, ran = yield from self._run_command(cmd["name"], cmd["steps"], messages)
+                called = self._fresh = True
+                if ran:
+                    rounds = range(config.MAX_TOOL_ROUNDS, config.MAX_TOOL_ROUNDS + 1)
+                else:
+                    rounds, answer = range(0), said
             elif not self.kid and (query := music_request(text)):
                 # «Включи песню …»: ищем и включаем сами, модель только перескажет итог
                 wait = random.choice(config.phrase("wait"))
@@ -315,7 +350,7 @@ class Brain:
                 log("инструмент", f"{desc} → {result}  (без модели)")
                 messages.append(self._add("tool", result, stored=f"play_music → {result}", tool_name="play_music"))
                 called = self._fresh = True
-            for round_no in range(config.MAX_TOOL_ROUNDS + 1):
+            for round_no in rounds:
                 # Последний раунд — без инструментов: модель должна пересказать то, что уже получила.
                 last = round_no == config.MAX_TOOL_ROUNDS
                 content, calls = "", []
@@ -406,6 +441,36 @@ class Brain:
             self._add("assistant", answer.strip() or "…", stored=strip_tags(answer).strip() or "…")
             self._maybe_compact()
 
+    def _run_command(self, name: str, steps: list[dict], messages: list[dict]) -> Iterator[str]:
+        """Выполнить шаги выученной команды: фразы отдаются в речь, вызовы и результаты — в messages.
+        Шаг, который ждёт «да», останавливает команду; остальное выполнится после подтверждения.
+        Возвращает (что сказано, были ли вызовы)."""
+        from .main import log
+
+        said, ran, pending = [], False, []  # pending — фразы, сказанные перед следующим вызовом
+        for i, step in enumerate(steps):
+            if "say" in step:
+                said.append(step["say"])
+                pending.append(step["say"])
+                self._command_said.add(_words(step["say"]))
+                yield step["say"]
+                continue
+            tool, args = step["tool"], step.get("args") or {}
+            desc = f"{tool}({json.dumps(args, ensure_ascii=False)})"
+            call = {"function": {"name": tool, "arguments": args}}
+            # Сказанное — в тексте реплики с вызовом: иначе, пересказывая итог, модель скажет это ещё раз
+            spoken, pending = " ".join(pending), []
+            messages.append(self._add("assistant", spoken, stored=f"{spoken} [команда «{name}»: {desc}]".strip(),
+                                      tool_calls=[call]))
+            result = self.tools.call(tool, args)
+            log("инструмент", f"{desc} → {result}  (команда «{name}»)")
+            messages.append(self._add("tool", result, stored=f"{tool} → {result}", tool_name=tool))
+            ran = True
+            if result.startswith(commands.NEEDS_CONFIRM):
+                self.tools.command_rest = (name, steps[i + 1:]) if steps[i + 1:] else None
+                break
+        return " ".join(said), ran
+
     def _fit(self, messages: list[dict], turn_start: int) -> tuple[list[dict], int]:
         """Не дать запросу переполнить LLM_CTX: Ollama молча отрезает начало — системный промпт. Выбрасываем
         самые ранние реплики истории (системный промпт и текущий ход остаются). Размер — по символам:
@@ -469,6 +534,8 @@ class Brain:
         if flush:
             sentences, self._buf = sentences + [self._buf], ""
         for s in sentences:
+            if self._command_said and _words(s) in self._command_said:
+                continue  # фразу из выученной команды уже сказал код — модель повторяет её, пересказывая итог
             if self._repeated(s) and not self._fresh:
                 self._repeats.append(s.strip())
                 continue

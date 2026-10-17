@@ -9,7 +9,7 @@ import threading
 import time
 from difflib import SequenceMatcher
 
-from . import config, skills
+from . import commands, config, skills
 from .tools import groups_for
 from .wake import find_request, looks_unfinished
 
@@ -443,7 +443,7 @@ class Assistant:
         """Сообщение из окна приложения: отвечаем и продолжаем разговор без обращения по имени."""
         with self._turn_lock:
             log("Вы", f"{text}  (написано)")
-            if is_goodbye(text):
+            if is_goodbye(text) and not commands.find(text):
                 self.ui.emit("user", text=text)
                 self._end_dialog("прощание")
                 return
@@ -746,7 +746,8 @@ class Assistant:
                     self._report_guest()
                 elif request:
                     self.guest_heard.append(request)
-                if request and is_goodbye(request):
+                # Выученная команда владельца важнее прощания: её могли назвать «отбой»
+                if request and is_goodbye(request) and (guest or not commands.find(request)):
                     self.ui.emit("user", text=text, guest=guest)
                     self._end_dialog("прощание")
                     turn["asked"] = False

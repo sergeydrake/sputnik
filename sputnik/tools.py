@@ -83,6 +83,11 @@ GROUPS: dict[str, tuple[str, set[str], re.Pattern]] = {
     name: (about, names, re.compile(rf"\b(?:{words})", re.I)) for name, (about, names, words) in _GROUPS.items()}
 
 
+def all_schemas() -> list[dict]:
+    """Описания всех инструментов — например, чтобы перевести шаги выученной команды в вызовы."""
+    return [schema for _, schema in _TOOLS.values()]
+
+
 def groups_for(text: str) -> set[str]:
     """Группы инструментов, о которых, судя по словам, эта фраза."""
     return {name for name, (_, _, words) in GROUPS.items() if words.search(text)}
@@ -108,6 +113,7 @@ class Tools:
         self.typed = 0  # сколько фраз напечатано в этой диктовке: между ними нужен пробел
         self.dictation_window: dict | None = None  # окно, выбранное в начале диктовки: печатаем только в него
         self.outbox = ""  # текст сообщения, которое ждёт подтверждения
+        self.command_rest: tuple[str, list[dict]] | None = None  # выученная команда ждёт «да»: (название, оставшиеся шаги)
 
     def route(self, text: str):
         """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
@@ -141,6 +147,15 @@ class Tools:
         if p and self.turn == p[2] + 1 and is_yes(self.said):
             return p[3]
         return None
+
+    def declined(self) -> bool:
+        """Пользователь только что ответил «нет» на вопрос-подтверждение. Отвечает код: модель на «нет»
+        иногда повторяет свою прошлую реплику («Запомнил…»)."""
+        p = self.pending
+        if p and self.turn == p[2] + 1 and _DECLINE.fullmatch(" ".join(re.sub(r"[^\w\s]+", " ", self.said.lower()).split())):
+            self.pending = None
+            return True
+        return False
 
     def visible(self) -> set[str]:
         names = set(CORE).union(*(GROUPS[g][1] for g in self.active))
@@ -425,6 +440,10 @@ _YES = re.compile(r"^\W*(да|ага|угу|конечно|точно|давай
                   r"так точно|ну да|да,|yes)\b", re.I)
 # «Да нет», «конечно нет», «давай не будем», «да, но поменяй текст» — не согласие
 _NO = re.compile(r"\b(?:нет|не|ни|неа|отмен\w*|стоп|погоди|подожди|передумал\w*|но)\b", re.I)
+
+
+_DECLINE = re.compile(r"(?:ну |да )?(?:нет|не надо|не нужно|не стоит|не будем|неа|отмена|отмени|передумал\w*)"
+                     r"(?: (?:нет|не надо|не нужно|спасибо|пока|отмена))*")
 
 
 def is_yes(text: str) -> bool:

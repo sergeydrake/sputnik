@@ -14,7 +14,7 @@ export class SettingsPanel {
     this.onLocal = onLocal;     // (changes) => void — применить в окне (фон, эмоции, губы)
     this.values = {};
     this.options = { styles: [], models: [], voices: [] };
-    this.actions = {};          // кнопки узнавания голоса: enroll, forget
+    this.actions = {};          // кнопки: enroll, forget (голос), renameCommand, deleteCommand
   }
 
   update(values, options) {
@@ -138,6 +138,27 @@ export class SettingsPanel {
     );
   }
 
+  commandsSection() {
+    const list = this.options.commands || [];
+    const items = list.map((c) => {
+      const rename = el("button", { type: "button", className: "btn quiet", textContent: "Переименовать" });
+      rename.onclick = () => {
+        const name = prompt("Новое название команды — фраза, которую вы будете говорить:", c.name);
+        if (name && name.trim() && name.trim() !== c.name) this.actions.renameCommand?.(c.name, name.trim());
+      };
+      const del = el("button", { type: "button", className: "btn quiet", textContent: "Удалить" });
+      del.onclick = () => { if (confirm(`Удалить команду «${c.name}»?`)) this.actions.deleteCommand?.(c.name); };
+      return el("div", { className: "command" },
+        el("b", { textContent: `«${c.name}»` }), el("small", { textContent: c.steps }),
+        el("div", { className: "row buttons" }, rename, del));
+    });
+    return this.section("Мои команды",
+      el("p", { className: "hint", textContent: "Скажите «Спутник, научись» — он спросит название и что делать, перечислит шаги и запомнит после «да». Или одной фразой: «научись: когда я скажу „рабочий режим“ — открой Телеграм и включи музыку». Выполнять команды может только владелец." }),
+      list.length ? null : el("p", { className: "status-line", textContent: "Выученных команд пока нет" }),
+      ...items,
+    );
+  }
+
   render() {
     const v = this.values, o = this.options;
     const body = el("div", { className: "settings-body" },
@@ -177,6 +198,7 @@ export class SettingsPanel {
           "Высокая ловит тихую речь, низкая меньше реагирует на шум"),
       ),
       this.voiceSection(),
+      this.commandsSection(),
       this.section("Окно",
         this.row("Космический фон", this.segmented("sky", [["off", "Выкл."], ["quiet", "Тихий"], ["normal", "Обычный"]])),
         this.row("Системные строки в журнале", this.toggle("system_log"), "Загрузка, переключения, ошибки"),

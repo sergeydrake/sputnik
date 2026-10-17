@@ -175,6 +175,11 @@ body:not(.settings-open) #settings { opacity: 0; transform: translateX(20px); po
 .btn.quiet { border-color: var(--navy-line); color: var(--mist-light); background: none; }
 .buttons { justify-content: flex-start; }
 .status-line { margin: 0 0 4px; font-size: 13px; color: var(--mist-light); }
+.command { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; margin: 8px 0;
+  border: 1px solid var(--navy-line); border-radius: 12px; }
+.command b { font-weight: 600; font-size: 14px; color: var(--text); }
+.command small { font-size: 12px; color: var(--mist); }
+.command .row.buttons { justify-content: flex-start; gap: 8px; margin-top: 4px; padding: 0; border: 0; }
 .guest-badge {
   padding: 3px 10px; border-radius: 10px; font-size: 12px; letter-spacing: .08em; text-transform: uppercase;
   color: var(--cream); border: 1px solid rgba(201, 151, 59, .55); background: rgba(201, 151, 59, .14);
