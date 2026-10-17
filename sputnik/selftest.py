@@ -63,9 +63,9 @@ def main():
     if sys.platform == "win32":
         def now_playing():
             # Ошибку скрипта плеер молча принимает за «ничего не играет», поэтому проверяем его отдельно
-            from .system import windows
+            from .system.windows import _NOW_PLAYING
 
-            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", windows._NOW_PLAYING],
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _NOW_PLAYING],
                                capture_output=True, timeout=30)
             if r.returncode or r.stderr.strip():
                 raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:400] or f"код {r.returncode}")
