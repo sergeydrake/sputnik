@@ -428,5 +428,35 @@ class Lessons(unittest.TestCase):
         for text in ("у космонавтов есть кровать?", "кто такие богатыри", "Бог есть?"):
             self.assertEqual(bool(llm.KID_BLOCK.search(text)), text.startswith("Бог"), text)
 
+
+class SpokenDay(unittest.TestCase):
+    def test_days(self):
+        from datetime import date
+        sat, wed = date(2026, 10, 17), date(2026, 10, 14)
+        cases = {
+            "напомни в пятницу в 7 утра": (sat, date(2026, 10, 23)),
+            "завтра в 9": (sat, date(2026, 10, 18)),
+            "послезавтра": (sat, date(2026, 10, 19)),
+            "через три дня в 10": (sat, date(2026, 10, 20)),
+            "через неделю в 8": (sat, date(2026, 10, 24)),
+            "в субботу": (sat, date(2026, 10, 24)),  # в субботу — значит, в следующую
+            "в пятницу": (wed, date(2026, 10, 16)),
+            "в следующую пятницу": (wed, date(2026, 10, 23)),
+            "во вторник": (wed, date(2026, 10, 20)),
+        }
+        for text, (today, want) in cases.items():
+            self.assertEqual(tools.spoken_day(text, today), want, text)
+        for text in ("купить средство для посуды в 18:00", "в 5 вечера", "напомни про пятничный отчёт"):
+            self.assertIsNone(tools.spoken_day(text, sat), text)
+
+
+class LoneWord(unittest.TestCase):
+    def test_noise_and_replies(self):
+        for word in ("Мечта.", "Физ.", "Слизь.", "Камурди.", "Менты."):
+            self.assertTrue(main.is_lone_word(word), word)
+        for text in ("Да.", "Нет.", "Хочу", "Спасибо.", "Стоп.", "Погода?", "Таймер", "Анекдот!", "Расскажи сказку"):
+            self.assertFalse(main.is_lone_word(text), text)
+
+
 if __name__ == "__main__":
     unittest.main()

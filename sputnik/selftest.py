@@ -8,6 +8,7 @@
 
 import argparse
 import platform
+import subprocess
 import sys
 import time
 import traceback
@@ -59,6 +60,18 @@ def main():
         names[0] for names in list(apps.values())[:5]), required=not args.ci)
     check("громкость", lambda: system.volume_get(), required=not args.ci)
     check("плеер", lambda: system.media("status") or "ни один не открыт", required=False)
+    if sys.platform == "win32":
+        def now_playing():
+            # Ошибку скрипта плеер молча принимает за «ничего не играет», поэтому проверяем его отдельно
+            from .system import windows
+
+            r = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", windows._NOW_PLAYING],
+                               capture_output=True, timeout=30)
+            if r.returncode or r.stderr.strip():
+                raise RuntimeError(r.stderr.decode("utf-8", "replace").strip()[:400] or f"код {r.returncode}")
+            return r.stdout.decode("utf-8", "replace").strip() or "медиасеансов нет"
+
+        check("что играет (WinRT)", now_playing)
     check("папка «Загрузки»", lambda: system.user_dir("downloads"))
     check("батарея", lambda: system.battery() or "нет (работает от сети)")
     check("окна", lambda: f"{len(wins := system.windows())}: " + ", ".join(w["app"] or w["title"][:20] for w in wins[:5]),

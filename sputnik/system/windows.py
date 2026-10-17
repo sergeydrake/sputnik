@@ -1,5 +1,5 @@
-"""Windows: громкость через Core Audio (pycaw), плеер — медиаклавишами, приложения из меню «Пуск»,
-окна и система — функциями user32/kernel32 через ctypes."""
+"""Windows: громкость через Core Audio (pycaw), плеер — медиаклавишами (что играет — из медиасеансов WinRT),
+приложения из меню «Пуск», окна и система — функциями user32/kernel32 через ctypes."""
 
 import ctypes
 import json
@@ -67,18 +67,57 @@ def volume_mute(muted: bool):
 
 _KEYS = {"play": 0xB3, "pause": 0xB3, "toggle": 0xB3, "next": 0xB0, "previous": 0xB1}  # VK_MEDIA_*
 
+# Что играет — из системных медиаэлементов управления (то же, что показывает Windows над громкостью).
+# WinRT доступен из Windows PowerShell 5.1 без сторонних пакетов; асинхронные вызовы ждём через AsTask.
+_NOW_PLAYING = r"""
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+Add-Type -AssemblyName System.Runtime.WindowsRuntime
+$asTask = [System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+  $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+  $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' } | Select-Object -First 1
+function Await($op, $type) { $t = $asTask.MakeGenericMethod($type).Invoke($null, @($op)); $t.Wait(-1) | Out-Null; $t.Result }
+$mgrType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionManager, Windows.Media.Control, ContentType=WindowsRuntime]
+$propsType = [Windows.Media.Control.GlobalSystemMediaTransportControlsSessionMediaProperties, Windows.Media.Control, ContentType=WindowsRuntime]
+$session = (Await ($mgrType::RequestAsync()) $mgrType).GetCurrentSession()
+if ($session) {
+  $p = Await ($session.TryGetMediaPropertiesAsync()) $propsType
+  @{ app = $session.SourceAppUserModelId; title = $p.Title; artist = $p.Artist;
+     status = [string]$session.GetPlaybackInfo().PlaybackStatus } | ConvertTo-Json -Compress
+}
+"""
+
+
+def _now_playing() -> dict | None:
+    """{"app", "title", "artist", "status"} текущего медиасеанса; None — ничего не открыто или узнать не вышло."""
+    try:
+        out = subprocess.run(["powershell", "-NoProfile", "-NonInteractive", "-Command", _NOW_PLAYING],
+                             capture_output=True, timeout=15, creationflags=NO_WINDOW).stdout.decode("utf-8", "replace")
+        return json.loads(out) if out.strip() else None
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+
+
+def _describe(now: dict) -> str:
+    app = (now.get("app") or "плеер").split("!")[-1].removesuffix(".exe")
+    state = {"Playing": "играет", "Paused": "на паузе", "Stopped": "остановлено"}.get(now.get("status"), now.get("status"))
+    track = " — ".join(x for x in (now.get("artist"), now.get("title")) if x)
+    return f"{app}: {state}" + (f", {track}" if track else "")
+
 
 def media(action: str) -> str | None:
     if action == "status":
-        return "Что сейчас играет, на Windows узнать не могу — только управлять плеером."
+        now = _now_playing()
+        return _describe(now) if now else None
     user32 = ctypes.windll.user32
     vk = _KEYS[action]
     user32.keybd_event(vk, 0, 0, 0)
     user32.keybd_event(vk, 0, 2, 0)  # KEYEVENTF_KEYUP
-    time.sleep(0.3)
+    time.sleep(0.5)  # плеер обновляет статус и трек не мгновенно
+    if now := _now_playing():
+        return _describe(now)
     what = {"play": "пауза/продолжить", "pause": "пауза/продолжить", "toggle": "пауза/продолжить",
             "next": "следующий трек", "previous": "предыдущий трек"}[action]
-    return f"Нажал медиаклавишу «{what}». Состояние плеера на Windows проверить не могу."
+    return f"Нажал медиаклавишу «{what}». Что играет, Windows не сообщила."
 
 
 # --- приложения: всё, что есть в меню «Пуск», включая приложения из Microsoft Store ---

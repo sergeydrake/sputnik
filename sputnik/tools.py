@@ -180,10 +180,43 @@ def more_tools(self: Tools, group: str) -> str:
     return f"Подключено: {', '.join(names)}. Теперь вызови нужный."
 
 
+# Формы дней недели целиком: просто «сред» совпало бы со «средством»
+_WEEKDAY_FORMS = (r"понедельник[аи]?", r"вторник[аи]?", r"сред[аыу]", r"четверг[аи]?", r"пятниц[аыу]",
+                  r"суббот[аыу]", r"воскресень[еяю]")
+_NUMBER_WORDS = {"один": 1, "одни": 1, "два": 2, "две": 2, "три": 3, "четыре": 4, "пять": 5, "шесть": 6, "семь": 7,
+                 "восемь": 8, "девять": 9, "десять": 10}
+_WEEKDAY_NAMES = ("понедельник", "вторник", "среду", "четверг", "пятницу", "субботу", "воскресенье")
+_DAY_WORDS = {"сегодня": 0, "завтра": 1, "послезавтра": 2}
+
+
+def spoken_day(text: str, today=None):
+    """День из слов пользователя: «завтра», «в пятницу», «через три дня»; None — дня в словах нет.
+    Модель путает дни недели с датами (ставила «в пятницу» на прошедшую), поэтому считаем сами."""
+    today = today or datetime.now().date()
+    low = text.lower().replace("ё", "е")
+    if m := re.search(r"\bчерез\s+(?:(\d+|\w+)\s+)?(дн|день|сут|недел)", low):
+        n = int(m[1]) if m[1] and m[1].isdigit() else _NUMBER_WORDS.get(m[1] or "один")
+        if n:
+            return today + timedelta(days=n * (7 if m[2] == "недел" else 1))
+    for word, n in _DAY_WORDS.items():
+        if re.search(rf"\b{word}\b", low):
+            return today + timedelta(days=n)
+    for wd, form in enumerate(_WEEKDAY_FORMS):
+        if m := re.search(rf"\b(следующ\w*\s+)?{form}\b", low):
+            ahead = (wd - today.weekday()) % 7 or 7  # «в пятницу» в пятницу — значит, через неделю
+            if m[1] and ahead < 7 and wd >= today.weekday():
+                ahead += 7  # «в следующую пятницу» в среду — не послезавтра, а через неделю
+            return today + timedelta(days=ahead)
+    return None
+
+
 def _hhmm(ts: float) -> str:
     dt = datetime.fromtimestamp(ts)
     day = (dt.date() - datetime.now().date()).days
-    when = {0: "сегодня", 1: "завтра", 2: "послезавтра"}.get(day, f"{dt:%d.%m.%Y}")
+    when = {0: "сегодня", 1: "завтра", 2: "послезавтра"}.get(day)
+    if not when:
+        when = f"{'во' if dt.weekday() == 1 else 'в'} {_WEEKDAY_NAMES[dt.weekday()]}, {dt:%d.%m}" if day < 7 \
+            else f"{dt:%d.%m.%Y}"
     return f"{when} в {dt:%H:%M}"
 
 
@@ -240,6 +273,8 @@ def set_reminder(self: Tools, text: str, at: str = "", date: str = "", in_minute
     now = datetime.now()
     if at:
         h, m = (int(x) for x in re.findall(r"\d+", at)[:2])
+        said = spoken_day(self.said, now.date())  # день из слов пользователя важнее даты, которую придумала модель
+        date = f"{said:%Y-%m-%d}" if said else date
         day = datetime.strptime(date, "%Y-%m-%d").date() if date else now.date()
         due = datetime.combine(day, datetime.min.time()).replace(hour=h, minute=m)
         if due <= now and not date:
@@ -251,7 +286,7 @@ def set_reminder(self: Tools, text: str, at: str = "", date: str = "", in_minute
     if due <= now:
         return "Ошибка: это время уже прошло."
     rid = self.memory.add_reminder("reminder", text.strip(), due.timestamp())
-    return f"Напоминание №{rid} «{text.strip()}» поставлено на {_hhmm(due.timestamp())}."
+    return f"Напоминание №{rid} «{text.strip()}» поставлено, сработает {_hhmm(due.timestamp())}."
 
 
 @tool("Список несработавших таймеров и напоминаний.")
@@ -263,7 +298,9 @@ def list_reminders(self: Tools) -> str:
     lines = []
     for rid, kind, text, due in items:
         if kind == "timer":
-            lines.append(f"№{rid} таймер ({text}), осталось {_duration(due - now)}")
+            left = due - now
+            # «1 мин 54 с» модель пересказывает как «чуть больше минуты» — даём округлённо
+            lines.append(f"№{rid} таймер ({text}), осталось {_duration(left if left < 90 else round(left / 60) * 60)}")
         else:
             lines.append(f"№{rid} напоминание «{text}» — {_hhmm(due)}")
     return "\n".join(lines)

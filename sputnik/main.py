@@ -10,6 +10,7 @@ import time
 from difflib import SequenceMatcher
 
 from . import config, skills
+from .tools import groups_for
 from .wake import find_request, looks_unfinished
 
 
@@ -86,6 +87,12 @@ def split_dictation_end(text: str) -> tuple[str, bool]:
 
 def is_filler(text: str) -> bool:
     return _norm(text) in config.FILLERS
+
+
+def is_lone_word(text: str) -> bool:
+    """Одно слово, которое само по себе ни ответ, ни просьба: скорее обрывок шума («Мечта.», «Физ.»)."""
+    words = _norm(text).split()
+    return len(words) == 1 and words[0] not in config.SHORT_REPLIES and not groups_for(words[0])
 
 
 def _free_gpu():
@@ -825,6 +832,9 @@ class Assistant:
                 continue
             if not addressed and is_filler(request) and not turn["asked"]:
                 log("фон", f"{text}  (междометие — пропускаю)")
+                continue
+            if not addressed and not barged and is_lone_word(request) and not turn["asked"]:
+                log("фон", f"{text}  (одно слово без вопроса — похоже на шум, пропускаю)")
                 continue
             who = self._who(audio)
             if who == "guest" and config.GUESTS == "ignore":
