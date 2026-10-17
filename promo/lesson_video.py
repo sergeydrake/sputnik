@@ -6,7 +6,7 @@
 uv run python -m promo.lesson_video voice    # озвучить реплики (видеокарта, клон голоса)
 uv run python -m promo.lesson_video render   # кадры (окно Qt WebEngine, как у promo.render)
 uv run python -m promo.lesson_video music    # тихая музыка + голос → звуковая дорожка
-uv run python -m promo.lesson_video encode   # → docs/Папины уроки со Спутником.mp4
+uv run python -m promo.lesson_video encode   # → docs/video/Папины уроки со Спутником.mp4
 uv run python -m promo.lesson_video all
 """
 
@@ -24,7 +24,7 @@ ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build" / "lesson"
 VOICE = BUILD / "voice"
 PAGE = ROOT.parent / "sputnik" / "ui" / "web" / "promo" / "lessons.html"
-OUT = ROOT.parent / "docs" / "Папины уроки со Спутником.mp4"
+OUT = ROOT.parent / "docs" / "video" / "Папины уроки со Спутником.mp4"
 FPS, W, H = 30, 1920, 1080
 GAP = 1.1  # пауза между репликами внутри сцены, с — спокойный темп
 SCENE_PAD = 2.4  # пауза после сцены, с
@@ -243,6 +243,7 @@ def encode():
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise SystemExit("нет ffmpeg: sudo apt install ffmpeg")
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         ffmpeg, "-y", "-loglevel", "error", "-framerate", str(FPS), "-i", str(BUILD / "frames" / "%05d.jpg"),
         "-i", str(BUILD / "soundtrack.wav"),

@@ -1,4 +1,4 @@
-"""Склейка: кадры promo/build/frames + promo/build/soundtrack.wav → docs/Спутник — ролик.mp4 (нужен ffmpeg)."""
+"""Склейка: кадры promo/build/frames + promo/build/soundtrack.wav → docs/video/Спутник — ролик.mp4 (нужен ffmpeg)."""
 
 import json
 import shutil
@@ -6,7 +6,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
-OUT = ROOT.parent / "docs" / "Спутник — ролик.mp4"
+OUT = ROOT.parent / "docs" / "video" / "Спутник — ролик.mp4"
 
 
 def main():
@@ -14,6 +14,7 @@ def main():
     if not ffmpeg:
         raise SystemExit("нет ffmpeg: sudo apt install ffmpeg")
     tl = json.loads((ROOT / "timeline.json").read_text(encoding="utf-8"))
+    OUT.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run([
         ffmpeg, "-y", "-loglevel", "error",
         "-framerate", str(tl["fps"]), "-i", str(ROOT / "build" / "frames" / "%05d.jpg"),

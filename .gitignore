@@ -15,7 +15,7 @@ promo/build/
 voices/cache/
 voices/candidates/
 voices/*.pt
-docs/*.mp4
+docs/video/
 dist/
 build/
 
