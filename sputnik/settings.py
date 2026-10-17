@@ -30,6 +30,8 @@ FIELDS = {
     "voice_id": ("VOICE_ID", config.VOICE_ID),
     "guests": ("GUESTS", config.GUESTS),     # answer | ignore
     "dialog_s": ("DIALOG_S", config.DIALOG_S),  # сколько секунд после ответа слушать без имени
+    "calendar": ("CALENDAR_URL", config.CALENDAR_URL),  # секретные ссылки iCal через пробел
+    "city": ("HOME_CITY", config.HOME_CITY),            # город для погоды в утренней сводке
 }
 
 # что нельзя применить на лету: требует перезагрузки соответствующей части

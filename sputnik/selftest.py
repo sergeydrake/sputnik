@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 import traceback
+from pathlib import Path
 
 from . import config
 
@@ -78,6 +79,28 @@ def main():
           required=False)
     check("буфер обмена", lambda: f"{len(system.clipboard_get())} знаков", required=False)
 
+    def calendar():
+        # повторяющаяся встреча с часовым поясом: на Windows поясам нужен пакет tzdata
+        import tempfile
+        from datetime import date
+
+        from . import agenda, config
+
+        ics = ("BEGIN:VCALENDAR\r\nVERSION:2.0\r\nBEGIN:VEVENT\r\nUID:1\r\nSUMMARY:Проверка\r\n"
+               "DTSTART;TZID=Europe/Moscow:20260105T100000\r\nDTEND;TZID=Europe/Moscow:20260105T110000\r\n"
+               "RRULE:FREQ=WEEKLY;BYDAY=MO\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "test.ics"
+            path.write_text(ics, encoding="utf-8", newline="")
+            old, config.CALENDAR_URL = config.CALENDAR_URL, str(path)
+            try:
+                found = agenda.events(date(2026, 3, 1), date(2026, 3, 31))
+            finally:
+                config.CALENDAR_URL = old
+        if len(found) != 5:
+            raise RuntimeError(f"в марте пять понедельников, найдено {len(found)}")
+        return f"повторы и пояса: {agenda.describe(found[0])}"
+
     def vad():
         from .stt import SileroVAD
 
@@ -119,6 +142,7 @@ def main():
         r = Recognizer()
         return f"GigaAM загружен, тишина → «{r(np.zeros(16000, dtype=np.float32))}»"
 
+    check("календарь (iCal)", calendar)
     check("детектор речи (Silero)", vad)
     check("признаки голоса", fbank)
     check("onnxruntime", onnx)

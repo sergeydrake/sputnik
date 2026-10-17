@@ -14,7 +14,7 @@ import httpx
 from num2words import num2words
 
 from . import commands, config
-from .tools import PRIVATE, SLOW, Tools, all_schemas, groups_for, is_yes, music_request
+from .tools import PRIVATE, SLOW, Tools, agenda_request, all_schemas, groups_for, is_yes, music_request
 
 if TYPE_CHECKING:
     from .memory import Memory
@@ -338,6 +338,17 @@ class Brain:
                     rounds = range(config.MAX_TOOL_ROUNDS, config.MAX_TOOL_ROUNDS + 1)
                 else:
                     rounds, answer = range(0), said
+            elif not self.kid and not self.guest and (name := agenda_request(
+                    text, self.tools.turn == self.tools.calendar_turn + 1)):
+                # Сводка или вопрос о встречах на названный день: смотрим сами, модель только перескажет
+                wait = random.choice(config.phrase("wait"))
+                yield wait
+                call = {"function": {"name": name, "arguments": {}}}
+                messages.append(self._add("assistant", "", stored=f"[вызов: {name}()]", tool_calls=[call]))
+                result = self.tools.call(name, {})
+                log("инструмент", f"{name}() → {result}  (без модели)")
+                messages.append(self._add("tool", result, stored=f"{name} → {result}", tool_name=name))
+                called = self._fresh = True
             elif not self.kid and (query := music_request(text)):
                 # «Включи песню …»: ищем и включаем сами, модель только перескажет итог
                 wait = random.choice(config.phrase("wait"))

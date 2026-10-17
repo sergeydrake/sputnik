@@ -74,6 +74,10 @@ _GROUPS = {
     "messages": ("отправить сообщение в Телеграм",
                  {"send_message"},
                  r"отправ|напиши|написать|сообщени|телеграм|телеге|телегу|tg\b|передай|скажи ему|скажи ей|пошли"),
+    "calendar": ("календарь владельца и утренняя сводка",
+                 {"calendar", "briefing"},
+                 r"календар|встреч|расписан|что у меня|у меня (?:сегодня|завтра)|планы на|какие (?:у меня )?дела|"
+                 r"занят|когда у меня|доброе утро|добрый день|сводк|утренн|созвон|совещани|запис[аь] к"),
     "web": ("интернет: погода, курсы валют, новости, чтение страниц и GitHub",
             {"weather", "read_page", "exchange_rate", "news"},
             r"погод|дожд|снег|температур|градус|прогноз|зонт|холодн|тепло|курс|доллар|евро|юан|валют|рубл|"
@@ -114,6 +118,7 @@ class Tools:
         self.dictation_window: dict | None = None  # окно, выбранное в начале диктовки: печатаем только в него
         self.outbox = ""  # текст сообщения, которое ждёт подтверждения
         self.command_rest: tuple[str, list[dict]] | None = None  # выученная команда ждёт «да»: (название, оставшиеся шаги)
+        self.calendar_turn = -9  # реплика, на которую смотрели календарь: «а на выходных?» после неё — тоже о нём
 
     def route(self, text: str):
         """Новая реплика пользователя: подключить группы по её словам и группы недавних реплик."""
@@ -1012,6 +1017,19 @@ _NEWS_FEEDS = ["https://tass.ru/rss/v2.xml", "https://ria.ru/export/rss2/archive
 @tool("Свежие новости (заголовки ТАСС и РИА Новостей), можно по теме.", slow=True,
       topic={"type": "string", "description": "Тема или ключевое слово, если пользователь назвал", "optional": True})
 def news(self: Tools, topic: str = "") -> str:
+    items = _headlines()
+    if not items:
+        return "Не удалось получить новости."
+    if topic:
+        stem = topic.lower()[:max(4, len(topic) - 2)]  # грубая основа слова: «выборах» → «выбор»
+        items = [it for it in items if stem in (it[0] + " " + it[1]).lower()]
+        if not items:
+            return f"Свежих новостей по теме «{topic}» не нашлось."
+    return "\n".join(f"- {title}" + (f": {desc[:200]}" if desc else "") for title, desc in items[:8])
+
+
+def _headlines() -> list[tuple[str, str]]:
+    """Свежие новости из лент, без повторов: (заголовок, выдержка)."""
     items = []
     for feed in _NEWS_FEEDS:
         try:
@@ -1024,19 +1042,130 @@ def news(self: Tools, topic: str = "") -> str:
             if title:
                 items.append((web.html.unescape(title.group(1)).strip(),
                               re.sub(r"<[^>]+>", "", web.html.unescape(desc.group(1))).strip() if desc else ""))
-    if not items:
-        return "Не удалось получить новости."
-    if topic:
-        stem = topic.lower()[:max(4, len(topic) - 2)]  # грубая основа слова: «выборах» → «выбор»
-        items = [it for it in items if stem in (it[0] + " " + it[1]).lower()]
-        if not items:
-            return f"Свежих новостей по теме «{topic}» не нашлось."
-    seen, lines = set(), []
-    for title, desc in items:
-        if title not in seen:
-            seen.add(title)
-            lines.append(f"- {title}" + (f": {desc[:200]}" if desc else ""))
-    return "\n".join(lines[:8])
+    seen = set()
+    return [it for it in items if not (it[0] in seen or seen.add(it[0]))]
+
+
+# --- календарь и сводка ---
+
+_WEEKDAYS = ("понедельник", "вторник", "среда", "четверг", "пятница", "суббота", "воскресенье")
+
+
+def _day_title(day) -> str:
+    rel = {0: "Сегодня", 1: "Завтра", 2: "Послезавтра"}.get((day - datetime.now().date()).days)
+    return f"{rel or _WEEKDAYS[day.weekday()].capitalize()}, {_WEEKDAYS[day.weekday()] + ', ' if rel else ''}{day:%d.%m}"
+
+
+def _agenda(start, days: int) -> str:
+    from . import agenda
+
+    by_day, now = {}, datetime.now().astimezone()
+    for ev in agenda.events(start, start + timedelta(days=days)):
+        day = ev["start"] if ev["all_day"] else ev["start"].date()
+        past = not ev["all_day"] and isinstance(ev["end"], datetime) and ev["end"] < now
+        by_day.setdefault(max(day, start), []).append(agenda.describe(ev) + (" (уже прошла)" if past else ""))
+    lines = []
+    for i in range(days):
+        day = start + timedelta(days=i)
+        if day in by_day:
+            lines.append(f"{_day_title(day)}: " + "; ".join(by_day[day]) + ".")
+        elif days == 1:
+            lines.append(f"{_day_title(day)}: в календаре ничего нет.")
+    return "\n".join(lines) or f"С {start:%d.%m} по {start + timedelta(days=days - 1):%d.%m} в календаре ничего нет."
+
+
+@tool("Календарь владельца (только чтение): встречи на день или несколько дней, или поиск встречи по "
+      "названию («когда стоматолог»).", slow=True,
+      date={"type": "string", "description": "С какого дня, ГГГГ-ММ-ДД (по умолчанию сегодня)", "optional": True},
+      days={"type": "integer", "description": "Сколько дней показать, 1–14 (по умолчанию 1)", "optional": True},
+      query={"type": "string", "description": "Слово из названия встречи, если ищут конкретную", "optional": True})
+def calendar(self: Tools, date: str = "", days: int = 1, query: str = "") -> str:
+    from . import agenda
+
+    if not agenda.sources():
+        return "Календарь не подключён: ссылку на него вставляют в настройках Спутника, раздел «Календарь и сводка»."
+    today = datetime.now().date()
+    if query:
+        stem = query.lower()[:max(4, len(query) - 2)]
+        found = [ev for ev in agenda.events(today, today + timedelta(days=180)) if stem in ev["title"].lower()]
+        if not found:
+            return f"Встреч «{query}» в ближайшие полгода в календаре нет."
+        return "\n".join(f"{_day_title(ev['start'] if ev['all_day'] else ev['start'].date())}: {agenda.describe(ev)}"
+                         for ev in found[:5])
+    self.calendar_turn = self.turn
+    if span := spoken_span(self.said, today):  # слова пользователя важнее дат, которые придумала модель
+        return _agenda(*span)
+    said = spoken_day(self.said, today)
+    start = said or (datetime.strptime(date, "%Y-%m-%d").date() if date else today)
+    return _agenda(start, max(1, min(int(days or 1), 14)))
+
+
+def spoken_span(text: str, today) -> tuple | None:
+    """«На этой неделе», «на следующей неделе», «на выходных» → (первый день, сколько дней)."""
+    low = text.lower().replace("ё", "е")
+    monday = today - timedelta(days=today.weekday())
+    if re.search(r"\bследующ\w*\s+недел", low):
+        return monday + timedelta(days=7), 7
+    if re.search(r"\b(?:эт\w+|текущ\w+)\s+недел|\bдо конца недели", low):
+        return today, 7 - today.weekday()
+    if re.search(r"\bвыходн", low):
+        sat = monday + timedelta(days=5)
+        return (today, 7 - today.weekday()) if today >= sat else (sat, 2)
+    return None
+
+
+_BRIEFING = re.compile(r"доброе утро|(?:(?:расскажи|дай|давай|зачитай)\s+)?(?:утренн\w+\s+)?сводк\w*|"
+                       r"что у меня (?:на )?сегодня|какие (?:у меня )?(?:планы|дела) на сегодня|что (?:у меня )?сегодня по плану")
+_CALENDAR_ASK = re.compile(r"\b(?:встреч|дел[ао]?\b|планы|план\b|календар|расписани|что у меня)")
+_NOT_ASK = re.compile(r"\b(?:напом|запиш|запис|постав|созда|добав|перенес|отмен|удали)")
+_AROUND_ASK = re.compile(r"\b(?:спутник\w*|сэр|пожалуйста|ну|слушай|скажи|подскажи)\b")
+
+
+def agenda_request(text: str, followup: bool = False, today=None) -> str | None:
+    """Инструмент, который надо вызвать без модели, если фраза — просьба о сводке («доброе утро») или вопрос
+    о встречах на названный день («что у меня в пятницу?», после него — «а на выходных?»); иначе None.
+    Модель такие фразы посреди разговора принимала за приветствие или отвечала по прошлым ответам."""
+    low = " ".join(_AROUND_ASK.sub(" ", re.sub(r"[^\w\s]+", " ", text.lower().replace("ё", "е"))).split())
+    if _BRIEFING.fullmatch(low):
+        return "briefing"
+    if _NOT_ASK.search(low):
+        return None
+    today = today or datetime.now().date()
+    if not (spoken_span(low, today) or spoken_day(low, today)):
+        return None
+    if _CALENDAR_ASK.search(low) or (followup and re.match(r"а\b", low) and len(low.split()) <= 5):
+        return "calendar"
+    return None
+
+
+@tool("Утренняя сводка: встречи из календаря, напоминания на сегодня, погода и главные новости. "
+      "Вызывай на «доброе утро», «что у меня сегодня», «расскажи сводку».", slow=True)
+def briefing(self: Tools) -> str:
+    from . import agenda, config
+
+    now = datetime.now()
+    parts = [f"Сейчас {_WEEKDAYS[now.weekday()]}, {now:%d.%m}, {now:%H:%M}."]
+    if agenda.sources():
+        try:
+            parts.append(_agenda(now.date(), 1))
+        except Exception as e:
+            parts.append(f"Календарь: не удалось прочитать ({e}).")
+    end = datetime.combine(now.date() + timedelta(days=1), datetime.min.time()).timestamp()
+    due = [f"в {datetime.fromtimestamp(t).hour}:{datetime.fromtimestamp(t):%M} — {text}" for _, kind, text, t in self.memory.reminders(end)
+           if kind == "reminder"]
+    parts.append("Напоминания на сегодня: " + "; ".join(due) + "." if due else "Напоминаний на сегодня нет.")
+    if config.HOME_CITY:
+        try:
+            parts.append("Погода: " + weather(self, config.HOME_CITY, 1))
+        except Exception:
+            parts.append("Погоду узнать не удалось.")
+    else:
+        parts.append("Погода: город не задан в настройках.")
+    headlines = _headlines()[:3]
+    parts.append("Новости: " + "; ".join(title for title, _ in headlines) + "." if headlines
+                 else "Новости получить не удалось.")
+    return "\n".join(parts) + ("\nПерескажи коротко и по порядку: день, встречи, напоминания, погода, "
+                                "две-три новости одной фразой каждая.")
 
 
 _missing = set(_TOOLS) - CORE - set().union(*(names for _, names, _ in GROUPS.values()))

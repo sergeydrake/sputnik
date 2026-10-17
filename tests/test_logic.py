@@ -446,6 +446,18 @@ class SpokenDay(unittest.TestCase):
         }
         for text, (today, want) in cases.items():
             self.assertEqual(tools.spoken_day(text, today), want, text)
+        spans = {"какие дела на следующей неделе": (date(2026, 10, 19), 7), "что на этой неделе": (wed, 5),
+                 "планы на выходные": (date(2026, 10, 17), 2)}
+        for text, want in spans.items():
+            self.assertEqual(tools.spoken_span(text, wed), want, text)
+        self.assertEqual(tools.spoken_span("а на выходных?", sat), (sat, 2))
+        asks = {("Спутник, доброе утро", False): "briefing", ("Что у меня сегодня?", False): "briefing",
+                ("что у меня в пятницу?", False): "calendar", ("какие дела на следующей неделе", False): "calendar",
+                ("а на выходных?", True): "calendar", ("а на выходных?", False): None,
+                ("напомни завтра про встречу", False): None, ("доброе утро, как спал?", False): None,
+                ("какая погода завтра", False): None, ("я завтра занят", False): None}
+        for (text, followup), want in asks.items():
+            self.assertEqual(tools.agenda_request(text, followup, wed), want, text)
         for text in ("купить средство для посуды в 18:00", "в 5 вечера", "напомни про пятничный отчёт"):
             self.assertIsNone(tools.spoken_day(text, sat), text)
 
@@ -537,6 +549,86 @@ class Commands(unittest.TestCase):
         commands.add("доброе утро", [{"say": "Доброе утро."}, {"tool": "set_timer", "args": {"minutes": 25}}])
         brain._stream = lambda messages, tools=True: iter([("Доброе утро! Таймер поставлен.", None)])
         self.assertEqual(list(brain.ask("Доброе утро!")), ["Доброе утро.", "Таймер поставлен."])
+
+
+class Calendar(unittest.TestCase):
+    """Повторы, исключения, переносы и отменённые встречи — как их записывает Google-календарь."""
+    ICS = r"""BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Google Inc//Google Calendar 70.9054//EN
+X-WR-TIMEZONE:Europe/Moscow
+BEGIN:VEVENT
+DTSTART;TZID=Europe/Moscow:20261006T100000
+DTEND;TZID=Europe/Moscow:20261006T110000
+RRULE:FREQ=WEEKLY;BYDAY=TU,SA
+EXDATE;TZID=Europe/Moscow:20261020T100000
+SUMMARY:Планёрка
+UID:a1
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;TZID=Europe/Moscow:20261027T150000
+DTEND;TZID=Europe/Moscow:20261027T160000
+RECURRENCE-ID;TZID=Europe/Moscow:20261027T100000
+SUMMARY:Планёрка (перенос)
+UID:a1
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261017T153000Z
+DTEND:20261017T163000Z
+SUMMARY:Стоматолог
+LOCATION:ул. Ленина\, 5
+UID:a2
+END:VEVENT
+BEGIN:VEVENT
+DTSTART;VALUE=DATE:20261023
+DTEND;VALUE=DATE:20261024
+SUMMARY:День рождения Маши
+UID:a3
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261018T090000Z
+DTEND:20261018T100000Z
+STATUS:CANCELLED
+SUMMARY:Отменённая
+UID:a4
+END:VEVENT
+END:VCALENDAR
+"""
+
+    def setUp(self):
+        from sputnik import agenda, config
+        self.dir = tempfile.TemporaryDirectory()
+        path = Path(self.dir.name) / "cal.ics"
+        path.write_text(self.ICS.replace("\n", "\r\n"), encoding="utf-8", newline="")
+        self.old, config.CALENDAR_URL = config.CALENDAR_URL, str(path)
+        agenda._cache.clear()
+
+    def tearDown(self):
+        from sputnik import config
+        config.CALENDAR_URL = self.old
+        self.dir.cleanup()
+
+    def test_events(self):
+        from datetime import date, datetime, timezone
+        from sputnik import agenda
+        found = agenda.events(date(2026, 10, 17), date(2026, 10, 31))
+        titles = [(e["start"] if e["all_day"] else e["start"].date(), e["title"]) for e in found]
+        # планёрка по вторникам и субботам по Москве; 20.10 исключена, 27.10 перенесена на 15:00, отменённой нет
+        msk = [(e["start"].astimezone(timezone.utc).strftime("%d %H:%M"), e["title"]) for e in found if not e["all_day"]]
+        self.assertEqual(msk, [("17 07:00", "Планёрка"), ("17 15:30", "Стоматолог"), ("24 07:00", "Планёрка"),
+                               ("27 12:00", "Планёрка (перенос)")])
+        self.assertIn((date(2026, 10, 23), "День рождения Маши"), titles)
+        self.assertEqual(agenda.describe(next(e for e in found if e["all_day"])), "весь день — День рождения Маши")
+        self.assertIn("(ул. Ленина, 5)", agenda.describe(found[1]))
+        self.assertIsInstance(found[0]["start"], datetime)
+
+    def test_tool(self):
+        t = tools.Tools(memory.Memory(Path(self.dir.name) / "m.db"), lambda p: "")
+        t.said = "когда день рождения"
+        self.assertIn("23.10", t.call("calendar", {"query": "день рождения"}))
+        t.said = "что у меня во вторник"  # день из слов, а не из даты модели
+        out = t.call("calendar", {"date": "2026-01-01"})
+        self.assertNotIn("01.01", out)
 
 
 if __name__ == "__main__":

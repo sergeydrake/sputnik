@@ -21,6 +21,8 @@ dependencies = [
     "pycaw>=20240316; sys_platform == 'win32'",
     "python-xlib>=0.33 ; sys_platform == 'linux'",
     "telethon>=1.40",
+    "icalendar>=7.3.0",
+    "recurring-ical-events>=3.8.2",
 ]
 
 [dependency-groups]

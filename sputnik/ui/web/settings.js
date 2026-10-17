@@ -98,6 +98,13 @@ export class SettingsPanel {
     return box;
   }
 
+  // Строка текста: сохраняется, когда поле теряет фокус или нажат Enter
+  text(key, placeholder) {
+    const input = el("input", { type: "text", className: "text", value: this.values[key] || "", placeholder, spellcheck: false });
+    input.onchange = () => this.set({ [key]: input.value.trim() });
+    return input;
+  }
+
   cards(key, items, describe) {
     const box = el("div", { className: "cards" });
     for (const item of items) {
@@ -198,6 +205,12 @@ export class SettingsPanel {
           "Высокая ловит тихую речь, низкая меньше реагирует на шум"),
       ),
       this.voiceSection(),
+      this.section("Календарь и сводка",
+        el("p", { className: "hint", textContent: "«Спутник, доброе утро» — встречи на сегодня, напоминания, погода и новости. «Что у меня в пятницу?», «Когда стоматолог?» — по календарю. Где взять ссылку: Google-календарь в браузере → шестерёнка → «Настройки» → слева ваш календарь → «Интеграция календаря» → «Секретный адрес в формате iCal». Календарь Спутник только читает. Ссылку никому не показывайте: по ней видно все встречи." }),
+        this.row("Календарь", this.text("calendar", "https://calendar.google.com/calendar/ical/…/basic.ics"),
+          "Несколько календарей — ссылки через пробел"),
+        this.row("Город для погоды", this.text("city", "Например, Москва")),
+      ),
       this.commandsSection(),
       this.section("Окно",
         this.row("Космический фон", this.segmented("sky", [["off", "Выкл."], ["quiet", "Тихий"], ["normal", "Обычный"]])),
