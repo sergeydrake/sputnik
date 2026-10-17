@@ -7,6 +7,8 @@ import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
+
 # Личные данные — во временную папку, до импорта config
 _TMP = tempfile.mkdtemp()
 os.environ["SPUTNIK_DATA_DIR"] = _TMP
@@ -280,6 +282,25 @@ class Lessons(unittest.TestCase):
         kinds = {s.kind for s in script.steps}
         self.assertEqual(kinds, {"say", "quiz", "game", "skin", "free", "launch", "freeze"})
         self.assertEqual(script.skin, "sputnik")
+
+    def test_shout_meter(self):
+        def tone(db, seconds):
+            return [np.full(512, 10 ** (db / 20), np.float32)] * round(seconds * 16000 / 512)
+
+        def peak(chunks):
+            meter = lesson.ShoutMeter(16000, 512)
+            return max((x for x in map(meter.feed, chunks) if x is not None), default=0.0)
+
+        need = lesson.Step(title="").loudness / 10
+        self.assertEqual(peak(tone(-60, 3)), 0.0)  # тишина
+        self.assertLess(peak(tone(-15, 3)), need)  # обычный разговор у ноутбука
+        self.assertGreaterEqual(peak(tone(-6, 3)), need)  # крик хором
+        self.assertLess(peak(tone(-60, 1) + tone(0, 0.1) + tone(-60, 1)), need)  # один хлопок
+        self.assertEqual(peak(tone(0, 0.4) + tone(-60, 3)), 0.0)  # хвост «Один!» в начале не считается
+        script = lesson.parse("## Ракета\nвид: запуск\nгромкость: 5")
+        self.assertEqual(script.steps[0].loudness, 5)
+        with self.assertRaises(lesson.ScriptError):
+            lesson.parse("## Ракета\nвид: запуск\nгромкость: 11")
 
     def test_errors_have_line(self):
         cases = {

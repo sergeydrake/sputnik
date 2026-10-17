@@ -463,7 +463,8 @@ body.stage #stage-choices.show { opacity: 1; }
 
 /* пульт: игры */
 .ld-section { margin: 22px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); }
-.ld-level { height: 10px; margin: 8px 0; border-radius: 5px; background: rgba(143, 154, 187, .15); overflow: hidden; }
+.ld-level { position: relative; height: 10px; margin: 8px 0; border-radius: 5px; background: rgba(143, 154, 187, .15); overflow: hidden; }
+.ld-level b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; opacity: .8; }
 .ld-level i { display: block; height: 100%; width: 0; background: linear-gradient(to right, #5DB7FF, #FFD45C, #FF6B3D); transition: width .1s; }
 .ld-prog { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; min-height: 34px; align-items: center; }
 .ld-arrow { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 8px; font-size: 20px; color: var(--cream); background: rgba(143, 154, 187, .15); }

@@ -44,7 +44,7 @@ KINDS = {"реплика": "say", "загадка": "quiz", "вопрос": "qui
          "вопросы": "free", "запуск": "launch", "замри": "freeze", "маршрут": "maze", "выбор": "choice"}
 SOUNDS = ("бип", "верно", "взлёт")
 _STEP_KEYS = {"вид", "скажи", "картинка", "отгадка", "облик", "звук", "заметка", "ответы", "подсказка",
-              "верно", "команда", "подпись", "отсчет", "раунды", "карта", "цель", "вариант", "дальше", "музыка"}
+              "верно", "команда", "подпись", "отсчет", "раунды", "громкость", "карта", "цель", "вариант", "дальше", "музыка"}
 END = "конец"  # «дальше: конец» — после этого шага урок окончен
 
 # Готовые реакции: озвучиваются заранее вместе со сценарием
@@ -60,7 +60,35 @@ COUNT = ("Один!", "Два!", "Три!", "Четыре!", "Пять!", "Ше�
 LAUNCH_WEAK = "Маловато! Ракете нужно больше силы. Ещё раз, громче!"
 LAUNCH_OK = ("Ура! Ракета полетела в космос!", "Вот это сила! Ракета улетела к звёздам!")
 LAUNCH_LISTEN_S = 3.5  # сколько секунд после «Один!» слушаем крик
-LAUNCH_ENOUGH = 0.55  # уровень крика (0–1), которого хватает для взлёта с первой попытки
+LAUNCH_SKIP_S = 0.4  # начало замера пропускаем: там хвост «Один!» из колонок
+LAUNCH_WINDOW_S = 0.5  # громкость — среднее за полсекунды: нужен дружный крик, а не один громкий хлопок
+# Шкала 0–1. Обычный разговор у встроенного микрофона ноутбука −13…−18 дБ ≈ 0,6–0,7; крик хором в микрофон — у 0 дБ
+LAUNCH_QUIET_DB, LAUNCH_LOUD_DB = -35.0, -5.0
+
+
+def shout_level(chunk: np.ndarray) -> float:
+    """Громкость блока по шкале 0–1 для игры «запуск»."""
+    db = 20 * np.log10(float(np.sqrt(np.mean(chunk ** 2))) + 1e-9)
+    return float(np.clip((db - LAUNCH_QUIET_DB) / (LAUNCH_LOUD_DB - LAUNCH_QUIET_DB), 0, 1))
+
+
+class ShoutMeter:
+    """Громкость крика по блокам микрофона: начало пропускает, уровень — среднее за окно."""
+
+    def __init__(self, rate: int, chunk: int):
+        self._skip = round(LAUNCH_SKIP_S * rate / chunk)
+        self._window = max(1, round(LAUNCH_WINDOW_S * rate / chunk))
+        self._recent: list[float] = []
+
+    def feed(self, chunk: np.ndarray) -> float | None:
+        if self._skip:
+            self._skip -= 1
+            return None
+        self._recent = (self._recent + [shout_level(chunk)])[-self._window:]
+        # пока окно не набралось, делим на полное окно: короткий звук не даёт полного уровня
+        return sum(self._recent) / self._window
+
+
 # «Замри»
 FREEZE = "Замри!"
 UNFREEZE = ("Отомри! Танцуем!", "Танцуем дальше!", "Отомри!")
@@ -106,6 +134,7 @@ class Step:
     correct: list[str] = field(default_factory=list)
     commands: list[str] = field(default_factory=list)
     count: int = 10  # запуск: с какого числа обратный отсчёт
+    loudness: int = 8  # запуск: какой крик нужен для взлёта с первой попытки, 1 (шёпот) – 10 (очень громко)
     rounds: int = 5  # «замри»: сколько раз музыка останавливается
     music: str = ""  # «замри»: свой трек (файл в папке уроков); пусто — встроенная музыка
     maze: list[list[str]] = field(default_factory=list)  # «маршрут»: клетки: . пусто, Р ракета, Ц цель, А астероид
@@ -156,7 +185,7 @@ class Script:
         return {"name": self.name, "title": self.title, "skin": self.skin, "section": self.section, "steps": [
             {"title": s.title, "kind": s.kind, "kind_ru": kinds[s.kind], "say": s.say, "picture": s.picture,
              "answer_picture": s.answer_picture, "notes": s.notes, "answers": s.answers, "hints": s.hints,
-             "correct": s.correct, "commands": s.commands, "skin": s.skin, "sound": s.sound, "count": s.count,
+             "correct": s.correct, "commands": s.commands, "skin": s.skin, "sound": s.sound, "count": s.count, "loudness": s.loudness,
              "rounds": s.rounds, "maze": s.maze, "target": s.target, "goto": s.goto,
              "options": [{"text": t, "step": g, "picture": self.picture_of(g)} for t, g in s.options]}
             for s in self.steps]}
@@ -246,11 +275,13 @@ def parse(text: str, name: str = "") -> Script:
             step.commands.append(value)
         elif key == "подпись":
             step.caption = value
-        elif key in ("отсчет", "раунды"):
+        elif key in ("отсчет", "раунды", "громкость"):
             if not value.isdigit() or not 1 <= int(value) <= 10:
                 raise ScriptError(n, f"«{key}» — число от 1 до 10")
             if key == "отсчет":
                 step.count = int(value)
+            elif key == "громкость":
+                step.loudness = int(value)
             else:
                 step.rounds = int(value)
         elif key == "карта":
@@ -676,20 +707,22 @@ class Lesson:
         """Пока идёт урок: пишем микрофон, только пока зажат пробел, и отдаём фразу рабочему потоку."""
         frames: list[np.ndarray] = []
         limit = int(config.MAX_PHRASE_S * config.MIC_RATE / mic.chunk)
-        recent: list[float] = []
+        meter: ShoutMeter | None = None
         while self.running and not self._closed:
             chunk = mic.read()
             if self._meter.is_set():
+                if meter is None:  # замер начался: накопленное в очереди не считаем
+                    meter = ShoutMeter(mic.rate, mic.chunk)
+                    mic.clear()
+                    continue
                 self._mic_alive = True
-                db = 20 * np.log10(float(np.sqrt(np.mean(chunk ** 2))) + 1e-9)
-                # −50 дБ (тихо) → 0, −15 дБ (дети кричат у микрофона) → 1; среднее за ~0,13 с, а не один хлопок
-                recent = (recent + [float(np.clip((db + 50) / 35, 0, 1))])[-4:]
-                level = sum(recent) / len(recent)
-                self._levels.append(level)
-                if len(self._levels) % 3 == 0:
-                    self.a.ui.emit("lesson_level", level=round(level, 3))
-            elif recent:
-                recent = []
+                level = meter.feed(chunk)
+                if level is not None:
+                    self._levels.append(level)
+                    if len(self._levels) % 3 == 0:
+                        self.a.ui.emit("lesson_level", level=round(level, 3))
+            else:
+                meter = None
             if self._ptt.is_set():
                 frames.append(chunk)
                 if len(frames) < limit:
@@ -933,8 +966,8 @@ class Lesson:
                 self.launch = None
                 return
             peak = max(self._levels, default=0.0)
-            self._log(f"запуск: крик {peak:.2f} (попытка {attempt})")
-            if attempt == 1 and self._mic_alive and peak < LAUNCH_ENOUGH:
+            self._log(f"запуск: крик {peak:.2f}, нужно {step.loudness / 10:.1f} (попытка {attempt})")
+            if attempt == 1 and self._mic_alive and peak < step.loudness / 10:
                 self.launch = {"phase": "weak", "n": 0, "attempt": attempt, "peak": peak}
                 self.emit()
                 self._speak([LAUNCH_WEAK])

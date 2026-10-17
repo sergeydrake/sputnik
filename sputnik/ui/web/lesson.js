@@ -334,10 +334,10 @@ export class LessonDesk {
       </div>`;
   }
 
-  launchPanel(s) {
+  launchPanel(s, st) {
     const l = s.launch;
     return `<div class="ld-meta">${l ? `Попытка ${l.attempt}: ${LAUNCH_RU[l.phase]}${l.phase === "count" ? ` — ${l.n}` : ""}` : "Ракета на старте"}</div>
-      <div class="ld-level"><i></i></div>
+      <div class="ld-level" title="Черта — сколько нужно для взлёта (строка «громкость:» в уроке)"><i></i><b style="left:${st.loudness * 10}%"></b></div>
       <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Запустить ещё раз</button></div>`;
   }
 
