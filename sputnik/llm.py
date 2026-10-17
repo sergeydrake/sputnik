@@ -14,7 +14,7 @@ import httpx
 from num2words import num2words
 
 from . import commands, config
-from .tools import PRIVATE, SLOW, Tools, agenda_request, all_schemas, groups_for, is_yes, music_request
+from .tools import SLOW, Tools, agenda_request, files_request, all_schemas, groups_for, is_yes, music_request, shown
 
 if TYPE_CHECKING:
     from .memory import Memory
@@ -38,6 +38,11 @@ _ACTION_GROUPS = {"time", "notes", "pc", "system", "messages"}
 _NUDGE = ("(Служебная заметка, не от пользователя: ты пообещал действие, но не вызвал инструмент — ничего не "
           "сделано. Вызови нужный инструмент сейчас. Если сделать это нечем — коротко и честно скажи, что не "
           "получилось. Пользователю об этой заметке не говори.)")
+# Документы и почту T-lite порой «не может читать» или отвечает по памяти («писем от Озона не было»), хотя
+# инструмент ей показан. Такой ответ не произносим, а один раз просим вызвать инструмент.
+_FILE_GROUPS = {"documents", "mail"}
+# Подсказки (служебной репликой или дописанной к фразе) не помогали: T-lite отвечала на саму подсказку.
+# Поэтому вызов делает код (files_request), а модель только пересказывает результат.
 # «Повтори», «ещё раз», «что ты сказал» — повтор прошлого ответа тут и нужен
 _REPEAT_ASKED = re.compile(r"повтор|ещё раз|еще раз|что ты сказал|не расслышал|не понял", re.I)
 # Конец предложения: знак препинания, за которым идёт пробел/перевод строки.
@@ -297,6 +302,7 @@ class Brain:
         self._spoken_count = 0
         self._fresh = bool(_REPEAT_ASKED.search(text))
         self._asked_action = bool(groups_for(text) & _ACTION_GROUPS)
+        self._asked_files = bool(groups_for(text) & _FILE_GROUPS)
         called, nudged = False, False  # в этом ответе вызывали инструмент; напоминали ли модели о нём
         self._timer_set = False  # гостю можно таймер: «напомню через минуту» тогда правда
         self._buf = ""  # обрывок предыдущего ответа, если его перебили
@@ -366,23 +372,42 @@ class Brain:
                 last = round_no == config.MAX_TOOL_ROUNDS
                 content, calls = "", []
                 messages, turn_start = self._fit(messages, turn_start)
+                # про документы или почту, а инструмент ещё не вызван: ответ сначала проверяем, потом говорим
+                hold = self._asked_files and not called and not nudged and not last and not self.guest
                 for piece, call in self._stream(messages, tools=not last):
                     if call:
                         calls.append(call)
                         continue
                     content += piece
                     answer += piece
-                    yield from self._sentences(piece)
+                    if not hold:
+                        yield from self._sentences(piece)
+                if hold and not calls and content.strip() and (request := files_request(text)):
+                    nudged = True
+                    answer = answer[:len(answer) - len(content)]
+                    log("модель", f"о документах или почте без инструмента — смотрю сам: {strip_tags(content).strip()}")
+                    name, args = request
+                    call = {"function": {"name": name, "arguments": args}}
+                    desc = f"{name}({json.dumps(args, ensure_ascii=False)})"
+                    messages.append(self._add("assistant", "", stored=f"[вызов: {desc}]", tool_calls=[call]))
+                    result = self.tools.call(name, args)
+                    brief = shown(name, args, result)
+                    log("инструмент", f"{desc} → {brief}  (без модели)")
+                    messages.append(self._add("tool", result, stored=f"{name} → {brief}", tool_name=name))
+                    called = self._fresh = True
+                    continue
+                if hold:
+                    yield from self._sentences(content)
                 yield from self._sentences("", flush=True)
                 if not calls and not content.strip() and not retried:
                     # Пустой ответ: Ollama выбрасывает вызов, который не смогла разобрать, — чаще всего вызов
                     # инструмента из группы, которую модели не показали. Один раз спрашиваем со всеми группами.
                     retried = True
-                    self.tools.attach_all()
-                    # Все инструменты — около 2350 токенов: вместе с историей не влезут в LLM_CTX, и Ollama
-                    # молча отрежет начало, то есть системный промпт. Повторяем без ранней истории.
+                    # Все инструменты вместе с историей не влезут в LLM_CTX, и Ollama молча отрежет начало,
+                    # то есть системный промпт. Повторяем без ранней истории и с теми группами, что влезают.
                     messages = [messages[0]] + messages[turn_start:]
                     turn_start = 1
+                    self.tools.attach_all(self._tools_budget(messages))
                     log("модель", "пустой ответ — спрашиваю ещё раз со всеми инструментами")
                     continue
                 if (not calls and not last and not called and not nudged and not self.guest and self._asked_action
@@ -390,9 +415,9 @@ class Brain:
                     nudged = True
                     log("модель", f"обещание без действия — напоминаю вызвать инструмент: {strip_tags(content).strip()}")
                     messages += [{"role": "assistant", "content": content}, {"role": "user", "content": _NUDGE}]
-                    self.tools.attach_all()  # нужного инструмента могло не быть среди показанных
                     messages = [messages[0]] + messages[turn_start:]  # все инструменты — без ранней истории
                     turn_start = 1
+                    self.tools.attach_all(self._tools_budget(messages))  # нужного могло не быть среди показанных
                     continue
                 if not calls or last:
                     if self._repeats and not self._spoken_count:
@@ -423,10 +448,11 @@ class Brain:
                     fn = call["function"]
                     result = self.tools.call(fn["name"], fn.get("arguments") or {})
                     self._timer_set |= fn["name"] == "set_timer" and not result.startswith("Ошибка")
-                    # Содержимое буфера обмена (там бывают пароли) модель видит, но в журнал и память оно не идёт
-                    shown = f"(текст из буфера, {len(result)} знаков)" if fn["name"] in PRIVATE else result
-                    log("инструмент", f"{desc} → {shown}")
-                    messages.append(self._add("tool", result, stored=f"{fn['name']} → {shown}",
+                    # Буфер обмена (там бывают пароли), текст документов и писем модель видит, но в журнал и
+                    # память он не идёт
+                    brief = shown(fn["name"], fn.get("arguments") or {}, result)
+                    log("инструмент", f"{desc} → {brief}")
+                    messages.append(self._add("tool", result, stored=f"{fn['name']} → {brief}",
                                               tool_name=fn["name"]))
                 answer = ""  # в историю пойдёт только итоговый ответ после инструментов
         except GeneratorExit:
@@ -474,8 +500,9 @@ class Brain:
             messages.append(self._add("assistant", spoken, stored=f"{spoken} [команда «{name}»: {desc}]".strip(),
                                       tool_calls=[call]))
             result = self.tools.call(tool, args)
-            log("инструмент", f"{desc} → {result}  (команда «{name}»)")
-            messages.append(self._add("tool", result, stored=f"{tool} → {result}", tool_name=tool))
+            brief = shown(tool, args, result)
+            log("инструмент", f"{desc} → {brief}  (команда «{name}»)")
+            messages.append(self._add("tool", result, stored=f"{tool} → {brief}", tool_name=tool))
             ran = True
             if result.startswith(commands.NEEDS_CONFIRM):
                 self.tools.command_rest = (name, steps[i + 1:]) if steps[i + 1:] else None
@@ -506,6 +533,10 @@ class Brain:
 
             log("модель", f"запрос не влезает в контекст — без {dropped} ранних реплик")
         return messages, turn_start
+
+    def _tools_budget(self, messages: list[dict]) -> float:
+        """Сколько токенов остаётся на описания инструментов при этих сообщениях (400 — на ответ)."""
+        return config.LLM_CTX - 400 - len(json.dumps(messages, ensure_ascii=False)) / 3.8
 
     def _complete(self, prompt: str) -> str:
         """Разовый запрос к модели без истории и инструментов (выжимка страницы и т. п.)."""

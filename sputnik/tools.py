@@ -21,6 +21,7 @@ from .memory import Memory
 _TOOLS: dict[str, tuple[Callable, dict]] = {}
 SLOW: set[str] = set()  # инструменты, ответа которых приходится ждать (интернет) — Спутник предупредит
 PRIVATE = {"clipboard"}  # результат не пишется в журнал и в память (в буфере бывают пароли)
+CONTENT = {"documents", "mail"}  # текст прочитанного документа или письма — тоже: только заголовок
 
 
 def tool(description: str, slow: bool = False, **params: dict):
@@ -78,13 +79,28 @@ _GROUPS = {
                  {"calendar", "briefing"},
                  r"календар|встреч|расписан|что у меня|у меня (?:сегодня|завтра)|планы на|какие (?:у меня )?дела|"
                  r"занят|когда у меня|доброе утро|добрый день|сводк|утренн|созвон|совещани|запис[аь] к"),
+    "documents": ("документы владельца на компьютере: найти, пересказать, открыть",
+                  {"documents"},
+                  r"документ|файл|договор|pdf|пдф|ворд|word|отч[её]т|справк|резюме|инструкци|акт\b|счет[аеу]?\b|"
+                  r"сч[её]т на|квитанци|выписк|положени|приказ|служебк|заявлени"),
+    "mail": ("почта владельца: новые письма, письма от отправителя, прочитать письмо",
+             {"mail"},
+             r"письм|почт|ящик|входящ|рассылк|e-?mail|имейл|мейл|ответил|пишет|писал|прислал|присылал|от кого|"
+             r"(?:что-нибудь|что-то|ничего|новое|новенькое) от\b"),
     "web": ("интернет: погода, курсы валют, новости, чтение страниц и GitHub",
             {"weather", "read_page", "exchange_rate", "news"},
             r"погод|дожд|снег|температур|градус|прогноз|зонт|холодн|тепло|курс|доллар|евро|юан|валют|рубл|"
             r"новост|что нового|в мире|творится|происходит|сайт|страниц|ссылк|адрес|гитхаб|github|http|репозитор|прочитай|статья|статью"),
 }
+# Если все группы не влезают в контекст — какие подключать первыми (см. Tools.attach_all)
+PRIORITY = ("time", "pc", "web", "notes", "calendar", "system", "messages", "mail", "documents")
 GROUPS: dict[str, tuple[str, set[str], re.Pattern]] = {
     name: (about, names, re.compile(rf"\b(?:{words})", re.I)) for name, (about, names, words) in _GROUPS.items()}
+
+
+def schema_tokens(schemas: list[dict]) -> float:
+    """Сколько токенов займут описания инструментов: у T-lite около 4,3 символа на токен (с запасом)."""
+    return len(json.dumps(schemas, ensure_ascii=False)) / 4.3
 
 
 def all_schemas() -> list[dict]:
@@ -118,6 +134,8 @@ class Tools:
         self.dictation_window: dict | None = None  # окно, выбранное в начале диктовки: печатаем только в него
         self.outbox = ""  # текст сообщения, которое ждёт подтверждения
         self.command_rest: tuple[str, list[dict]] | None = None  # выученная команда ждёт «да»: (название, оставшиеся шаги)
+        self.docs_found: list = []  # документы из последнего поиска: «открой второй»
+        self.mail_found: list[str] = []  # письма (UID) из последнего списка: «прочитай первое»
         self.calendar_turn = -9  # реплика, на которую смотрели календарь: «а на выходных?» после неё — тоже о нём
 
     def route(self, text: str):
@@ -134,9 +152,13 @@ class Tools:
             if self._recent:
                 self._recent[-1].add(group)
 
-    def attach_all(self):
-        for group in GROUPS:
-            self.attach(group)
+    def attach_all(self, budget: float = float("inf")):
+        """Подключить все группы, сколько влезет в budget токенов: все вместе (около 3000 токенов) с системным
+        промптом уже не помещаются в LLM_CTX. Сначала — группы, о которых чаще всего просят."""
+        for group in sorted(GROUPS, key=lambda g: (g not in self.active, PRIORITY.index(g))):
+            names = self.visible() | GROUPS[group][1]
+            if group in self.active or schema_tokens([sc for n, (_, sc) in _TOOLS.items() if n in names]) <= budget:
+                self.attach(group)
 
     def forget_routes(self):
         """Новый разговор — прошлые темы не тянем."""
@@ -976,14 +998,14 @@ def read_page(self: Tools, url: str, question: str) -> str:
     return _digest(title, text, question, self.llm)
 
 
-def _digest(title: str, text: str, question: str, llm: Callable[[str], str], source: str = "") -> str:
+def _digest(title: str, text: str, question: str, llm: Callable[[str], str], source: str = "", what: str = "") -> str:
     """Длинный текст не помещается в контекст целиком: читаем кусками и выжимаем из каждого нужное."""
     size, max_parts = 6000, 4
     parts = [text[i:i + size] for i in range(0, len(text), size)][:max_parts]
     found = []
+    what = what or ("скопированного пользователем текста" if source else f"веб-страницы «{title}»")
     for n, part in enumerate(parts, 1):
         label = f"части {n} из {len(parts)} " if len(parts) > 1 else ""
-        what = "скопированного пользователем текста" if source else f"веб-страницы «{title}»"
         answer = llm(_READ_PROMPT.format(part=label, what=what, question=question, text=part,
                                          limit=150 if len(parts) > 1 else 250)).strip()
         if answer and not answer.upper().startswith("НЕТ"):
@@ -1143,6 +1165,38 @@ def agenda_request(text: str, followup: bool = False, today=None) -> str | None:
     return None
 
 
+_FILE_CHANGE = re.compile(r"\b(?:удал|сотр|отправ|ответь|ответить|напиши|написать|перешли|пометь|переимен|"
+                          r"измени|исправ|сохрани|создай)\w*")
+_FILE_QUESTION = re.compile(r"\b(?:что|сколько|когда|какой|какая|какие|каком|кто|где|почему|зачем|"
+                            r"перескажи|прочитай|прочти|расскажи|написано)\b")
+_FILE_FILLER = re.compile(r"\b(?:найди|найти|поищи|покажи|где|что|сколько|когда|какой|какая|какие|каком|кто|"
+                          r"у|меня|мой|моя|мои|мне|в|во|к|ко|по|о|об|про|на|из|за|там|тут|есть|ли|было|был|была|"
+                          r"нибудь|то|перескажи|прочитай|прочти|расскажи|написано|пишут|пишет|открой|документ\w*|"
+                          r"файл\w*|письм\w*|почт\w*|ящик\w*|новые|новых|последние|это|а|и|мой|свой|сказано|"
+                          r"говорится|спутник\w*|сэр|пожалуйста)\b")
+
+
+def files_request(text: str) -> tuple[str, dict] | None:
+    """Вызов, который сделает код, если модель на фразу о документах или почте ответила без инструмента
+    («у меня нет доступа к вашим файлам», «писем от Озона не было»). Просьбы что-то изменить — не трогаем."""
+    low = text.lower().replace("ё", "е")
+    if _FILE_CHANGE.search(low):
+        return None
+    groups = groups_for(text)
+    rest = " ".join(_FILE_FILLER.sub(" ", re.sub(r"[^\w\s-]+", " ", low)).split())
+    if "mail" in groups and "documents" not in groups:
+        sender = re.search(r"\bот\s+(\w+(?:\s+\w+)?)", low)
+        args = {"action": "list", "unread": bool(re.search(r"\bнов", low))}
+        if sender:
+            args["query"] = sender.group(1)
+        return "mail", args
+    if "documents" in groups and rest:
+        if _FILE_QUESTION.search(low):
+            return "documents", {"action": "read", "query": rest, "question": text.strip()}
+        return "documents", {"action": "find", "query": rest}
+    return None
+
+
 @tool("Утренняя сводка: встречи из календаря, напоминания на сегодня, погода и главные новости. "
       "Вызывай на «доброе утро», «что у меня сегодня», «расскажи сводку».", slow=True)
 def briefing(self: Tools) -> str:
@@ -1166,12 +1220,121 @@ def briefing(self: Tools) -> str:
             parts.append("Погоду узнать не удалось.")
     else:
         parts.append("Погода: город не задан в настройках.")
+    from . import mail as box
+
+    if box.connected():
+        try:
+            new = box.letters(unread=True, limit=50)
+            parts.append(f"Новых писем: {len(new)}" + (": " + "; ".join(
+                f"от {x['from']} — «{x['subject']}»" for x in new[:3]) + "." if new else "."))
+        except Exception:
+            parts.append("Почту проверить не удалось.")
     headlines = _headlines()[:3]
     parts.append("Новости: " + "; ".join(title for title, _ in headlines) + "." if headlines
                  else "Новости получить не удалось.")
-    return "\n".join(parts) + ("\nПерескажи коротко и по порядку: день, встречи, напоминания, погода, "
+    return "\n".join(parts) + ("\nПерескажи коротко и по порядку: день, встречи, напоминания, почта, погода, "
                                 "две-три новости одной фразой каждая.")
 
 
+def shown(name: str, args: dict, result: str) -> str:
+    """Результат инструмента для журнала и памяти: буфер обмена и текст документов и писем туда не идут."""
+    if name in PRIVATE:
+        return f"(текст из буфера, {len(result)} знаков)"
+    if name in CONTENT and (args or {}).get("action") == "read" and "\n" in result:
+        head = result.split("\n", 1)[0]
+        return f"{head} (текст не сохраняется, {len(result)} знаков)"
+    return result
+
+
+_SHORT = 3000  # документ или письмо короче — модель получает целиком, длиннее — выжимку по вопросу
+
+
+@tool("Документы владельца на компьютере (PDF, Word, текст) в папках из настроек: find — найти по словам из "
+      "названия или текста, read — прочитать документ и ответить на вопрос по нему (можно сразу по query, без "
+      "find: «сколько стоит ремонт по договору подряда»), open — открыть в программе.",
+      action={"type": "string", "enum": ["find", "read", "open"]},
+      query={"type": "string", "description": "Что за документ: слова из названия или содержания («договор аренды»)",
+             "optional": True},
+      number={"type": "integer", "description": "Номер документа из последнего списка find, если пользователь назвал",
+              "optional": True},
+      question={"type": "string", "description": "Для read: что узнать из документа; просто «прочитай» — "
+                                                 "«о чём документ, главное»", "optional": True})
+def documents(self: Tools, action: str, query: str = "", number: int = 0, question: str = "") -> str:
+    from . import documents as docs
+
+    if not docs.folders():
+        return "Папки с документами не выбраны: их добавляют в настройках Спутника, раздел «Документы и почта»."
+    if not number and not query:
+        return "Не сказано, какой документ: спроси пользователя."
+    if action == "find":
+        found = docs.search(query)
+        self.docs_found = [d["path"] for d in found]
+        if not found:
+            busy = " (ещё читаю папки, попробуйте через минуту)" if docs._state["running"] else ""
+            return f"Документов по запросу «{query}» не нашлось{busy}."
+        # Без отрывков текста: обрывок («плата…») модель дописывала выдуманными суммами и сроками
+        return "\n".join(f"{i}. {d['name']} (папка «{d['folder']}», изменён {d['changed']:%d.%m.%Y})"
+                         for i, d in enumerate(found, 1)) + "\nСодержание не прочитано: о нём — documents read."
+    if number and 0 < number <= len(self.docs_found):
+        path = self.docs_found[number - 1]
+    else:
+        found = docs.search(query, limit=1)
+        if not found:
+            return f"Документа «{query}» не нашлось."
+        path = found[0]["path"]
+    if action == "open":
+        docs.open_file(path)
+        return f"Открыт документ «{path.name}»."
+    text = docs.text_of(path).strip()
+    if not text:
+        return f"В документе «{path.name}» нет текста, который можно прочитать: возможно, это скан."
+    if len(text) <= _SHORT:
+        return f"Документ «{path.name}»:\n{text}"
+    return _digest(path.name, text, question or "о чём документ, главное: стороны, суммы, сроки, если есть",
+                   self.llm, source=f"Документ «{path.name}»", what=f"документа «{path.name}»")
+
+
+@tool("Почта владельца, только чтение: list — список писем (новые, все последние или от кого-то / по теме), "
+      "read — прочитать письмо и пересказать («что пишет Мария» — read с query «Мария»).",
+      slow=True,
+      action={"type": "string", "enum": ["list", "read"]},
+      query={"type": "string", "description": "Отправитель или тема, если пользователь назвал («от Ивана», «счёт»)",
+             "optional": True},
+      unread={"type": "boolean", "description": "Для list: только непрочитанные («новые письма»)", "optional": True},
+      number={"type": "integer", "description": "Для read: номер письма из последнего списка", "optional": True})
+def mail(self: Tools, action: str, query: str = "", unread: bool = False, number: int = 0) -> str:
+    from . import mail as box
+
+    if not box.connected():
+        return "Почта не подключена: адрес и пароль приложения вводят в настройках Спутника, раздел «Документы и почта»."
+    if action == "list":
+        found = box.letters(query, unread=unread)
+        self.mail_found = [x["uid"] for x in found]
+        if not found:
+            return ("Новых писем нет." if unread and not query else
+                    f"Среди последних {box.RECENT} писем {'новых ' if unread else ''}по запросу «{query}» нет."
+                    if query else "Писем нет.")
+        return "\n".join(f"{i}. от {x['from']} — «{x['subject']}», {box.when(x['date'])}"
+                         + (", не прочитано" if x["unread"] else "") for i, x in enumerate(found, 1))
+    if number and 0 < number <= len(self.mail_found):
+        uid = self.mail_found[number - 1]
+    else:
+        found = box.letters(query, unread=unread and not query, limit=1)
+        if not found:
+            return f"Письма {'«' + query + '» ' if query else ''}среди последних {box.RECENT} нет."
+        uid = found[0]["uid"]
+    head, text = box.body(uid)
+    title = f"Письмо от {head['from']}, тема «{head['subject']}», {box.when(head['date'])}"
+    if head["attachments"]:
+        title += ", вложения: " + ", ".join(head["attachments"][:5])
+    if not text:
+        return title + ". Текста в письме нет."
+    if len(text) <= _SHORT:
+        return f"{title}:\n{text}"
+    return _digest(head["subject"], text, "о чём письмо, главное: просьбы, сроки, суммы", self.llm,
+                   source=title, what=f"письма «{head['subject']}»")
+
+
+assert set(PRIORITY) == set(GROUPS), "у каждой группы должно быть место в PRIORITY"
 _missing = set(_TOOLS) - CORE - set().union(*(names for _, names, _ in GROUPS.values()))
 assert not _missing, f"инструменты без группы: {_missing}"

@@ -126,8 +126,11 @@ def _known(w: str, said) -> bool:
 
 class Assistant:
     def __init__(self, speak: bool = True, ui=None):
+        from . import documents
         from .llm import Brain
         from .memory import Memory
+
+        documents.refresh_soon()  # указатель документов собирается в фоне, пока грузятся модели
 
         self.ui = ui or NoUI()
         self.muted = False  # кнопка микрофона в окне: фразы не распознаются
@@ -459,6 +462,10 @@ class Assistant:
 
         old_model, old_tts = config.LLM_MODEL, config.TTS_ENGINE
         settings.apply(changes)
+        if "doc_dirs" in changes:  # другие папки — перечитать документы сейчас, а не к первому вопросу
+            from . import documents
+
+            documents.refresh_soon(force=True)
         if "always_listen" in changes:
             self.always_listen = bool(changes["always_listen"])
         if config.LLM_MODEL != old_model:

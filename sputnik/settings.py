@@ -32,6 +32,8 @@ FIELDS = {
     "dialog_s": ("DIALOG_S", config.DIALOG_S),  # сколько секунд после ответа слушать без имени
     "calendar": ("CALENDAR_URL", config.CALENDAR_URL),  # секретные ссылки iCal через пробел
     "city": ("HOME_CITY", config.HOME_CITY),            # город для погоды в утренней сводке
+    "doc_dirs": ("DOC_DIRS", config.DOC_DIRS),          # папки с документами через «;»
+    "mail": ("MAIL_ADDRESS", config.MAIL_ADDRESS),      # адрес почты; пароль — в mail.json
 }
 
 # что нельзя применить на лету: требует перезагрузки соответствующей части

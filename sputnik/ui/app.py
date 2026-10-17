@@ -165,7 +165,7 @@ def main():
     sys.stderr = _Tee(sys.__stderr__ if sys.__stderr__ and sys.__stderr__.isatty() else None, log_file)
     print(f"\n=== {time.strftime('%Y-%m-%d %H:%M:%S')} запуск окна ===", flush=True)
 
-    from .. import commands, settings
+    from .. import commands, documents, mail, settings
     from ..main import LOG_HOOKS, Assistant, log
 
     # Сохранённые настройки окна; аргументы командной строки действуют поверх них на один запуск.
@@ -239,7 +239,37 @@ def main():
             options["voice"] = (self.assistant.voice_status() if self.assistant and not args.no_voice
                                 else {"enrolled": False, "available": False})
             options["commands"] = [{"name": c["name"], "steps": commands.readback(c["steps"])} for c in commands.load()]
+            options["documents"] = documents.status()
+            options["mail"] = {"password": bool(mail.password()), "status": mail.last_status}
             self.emit("settings", values=values, options=options)
+
+        @Slot()
+        def pickFolder(self):
+            """Выбрать папку с документами системным окном и добавить её в настройку."""
+            from PySide6.QtWidgets import QFileDialog
+
+            folder = QFileDialog.getExistingDirectory(None, "Папка с документами", str(Path.home()))
+            if not folder:
+                return
+            dirs = [d for d in config.DOC_DIRS.split(";") if d.strip()]
+            if folder not in dirs:
+                self.saveSettings(json.dumps({"doc_dirs": ";".join(dirs + [folder])}))
+
+        @Slot(str)
+        def saveMailPassword(self, value: str):
+            mail.save_password(value.strip())
+            log("система", "пароль почты сохранён — проверяю вход")
+            threading.Thread(target=self._check_mail, daemon=True).start()
+
+        @Slot()
+        def checkMail(self):
+            threading.Thread(target=self._check_mail, daemon=True).start()
+
+        def _check_mail(self):
+            mail.last_status = "Проверяю…"
+            self._send_settings()
+            log("система", f"почта: {mail.check()}")
+            self._send_settings()
 
         @Slot(str)
         def deleteCommand(self, name: str):

@@ -641,5 +641,174 @@ END:VCALENDAR
             agenda._load("https://calendar.google.com/calendar/u/0?cid=YWJj")
 
 
+def _pdf(text: str) -> bytes:
+    """Простейший PDF с одной строкой латиницы (для проверки извлечения текста)."""
+    stream = f"BT /F1 12 Tf 72 720 Td ({text}) Tj ET".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>", b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R "
+            b"/Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream",
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, offsets = b"%PDF-1.4\n", []
+    for i, obj in enumerate(objs, 1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % i + obj + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    return out + b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+
+
+class Documents(unittest.TestCase):
+    def setUp(self):
+        import docx
+
+        from sputnik import config, documents
+        self.dir = tempfile.TemporaryDirectory()
+        root = Path(self.dir.name)
+        (root / "Договоры").mkdir()
+        d = docx.Document()
+        d.add_paragraph("Договор аренды квартиры. Арендатор платит 30 000 рублей до 5 числа.")
+        d.save(root / "Договоры" / "Аренда 2026.docx")
+        (root / "заметка.txt").write_bytes("Список покупок: хлеб, молоко".encode("cp1251"))
+        (root / "invoice.pdf").write_bytes(_pdf("Invoice 42 total 1500 EUR"))
+        (root / ".git").mkdir()
+        (root / ".git" / "skip.txt").write_text("договор аренды", encoding="utf-8")
+        self.old, config.DOC_DIRS = config.DOC_DIRS, f" {root} ; "
+        documents.DB = root / "index.db"
+        documents._state.update(at=0.0, running=False)
+        documents.refresh()
+
+    def tearDown(self):
+        from sputnik import config
+        config.DOC_DIRS = self.old
+        self.dir.cleanup()
+
+    def test_search(self):
+        from sputnik import documents
+        found = documents.search("договора аренды")  # другие окончания, слово из названия и из текста
+        self.assertEqual([d["name"] for d in found], ["Аренда 2026.docx"])
+        self.assertEqual(found[0]["folder"], "Договоры")
+        self.assertEqual(documents.search("молоко")[0]["name"], "заметка.txt")  # cp1251
+        self.assertEqual(documents.search("invoice total")[0]["name"], "invoice.pdf")
+        self.assertEqual(documents.search("кенгуру"), [])
+
+    def test_tool(self):
+        t = tools.Tools(memory.Memory(Path(_TMP) / "documents.db"), lambda p: "")
+        self.assertIn("1. Аренда 2026.docx", t.call("documents", {"action": "find", "query": "аренда"}))
+        out = t.call("documents", {"action": "read", "number": 1})
+        self.assertIn("30 000 рублей", out)
+        # текст документа — модели, а в журнал и память только заголовок
+        brief = tools.shown("documents", {"action": "read", "number": 1}, out)
+        self.assertNotIn("рублей", brief)
+        self.assertIn("Аренда 2026.docx", brief)
+
+    def test_removed(self):
+        from sputnik import documents
+        (Path(self.dir.name) / "заметка.txt").unlink()
+        documents.refresh()
+        self.assertEqual(documents.search("молоко"), [])
+
+
+class Mail(unittest.TestCase):
+    RAW = ("From: =?utf-8?b?0JjQstCw0L0g0J/QtdGC0YDQvtCy?= <ivan@example.ru>\r\n"
+           "Subject: =?utf-8?b?0KHRh9GR0YIg0LfQsCDQvtC60YLRj9Cx0YDRjA==?=\r\n"
+           "Date: Fri, 16 Oct 2026 10:15:00 +0300\r\nMIME-Version: 1.0\r\n"
+           "Content-Type: multipart/alternative; boundary=b\r\n\r\n"
+           "--b\r\nContent-Type: text/html; charset=utf-8\r\n\r\n<p>Оплатите <b>до пятницы</b>.</p>\r\n"
+           "--b--\r\n")
+
+    def test_parse(self):
+        import email
+
+        from sputnik import mail
+        msg = email.message_from_bytes(self.RAW.encode())
+        self.assertEqual(mail.sender(msg["From"]), "Иван Петров")
+        self.assertEqual(mail._decode(msg["Subject"]), "Счёт за октябрь")
+        self.assertIn("Оплатите до пятницы", mail.text_of(msg))  # только HTML — без разметки
+
+    def test_quotes(self):
+        from sputnik import mail
+        self.assertEqual(mail._strip_quotes("Да, приеду.\n> цитата"), "Да, приеду.")
+        self.assertEqual(mail._strip_quotes("Привет.\n\nИван Петров пишет:\n> вопрос"), "Привет.")
+
+    def test_match(self):
+        from sputnik import mail
+        self.assertTrue(mail._matches("от Ивана", "Иван Петров", "ivan@example.ru", "Счёт"))
+        self.assertTrue(mail._matches("счет", "Иван Петров", "", "Счёт за октябрь"))
+        self.assertFalse(mail._matches("от Марии", "Иван Петров", "", "Счёт"))
+
+    def test_letters(self):
+        """Ответ IMAP-сервера: флаг «прочитано» до письма и после него; новые письма — первыми."""
+        from sputnik import config, mail
+        head = lambda who, subj, day: (f"From: {who}\r\nSubject: {subj}\r\n"
+                                       f"Date: {day} Oct 2026 10:00:00 +0300\r\n\r\n").encode()
+        raw = self.RAW.encode()
+
+        class Fake:
+            def __init__(self, *a, **k): pass
+            def login(self, *a): pass
+            def select(self, *a, **k): pass
+            def logout(self): pass
+            def search(self, charset, what):
+                return "OK", [b"1 2" if what == "ALL" else b"2"]
+            def fetch(self, ids, what):
+                return "OK", [(b"1 (UID 7 FLAGS (\\Seen) BODY[HEADER] {9}", head("Ozon <a@ozon.ru>", "Zakaz", 15)), b")",
+                              (b"2 (UID 8 BODY[HEADER] {9}", head("Ivan <i@x.ru>", "Schet", 16)), b" FLAGS ())"]
+            def uid(self, cmd, uid, what):
+                return "OK", [(b"1 (UID 8 BODY[] {9}", raw), b")"]
+
+        old = (mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, mail.password)
+        mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, mail.password = Fake, "me@yandex.ru", lambda: "x"
+        try:
+            found = mail.letters()
+            self.assertEqual([(x["uid"], x["unread"]) for x in found], [("8", True), ("7", False)])
+            self.assertEqual(mail.letters("от Озона")[0]["uid"], "7")
+            head_, text = mail.body("8")
+            self.assertEqual(head_["from"], "Иван Петров")
+            self.assertIn("до пятницы", text)
+            self.assertEqual(mail._server(), "imap.yandex.ru")
+        finally:
+            mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, mail.password = old
+
+    def test_not_connected(self):
+        from sputnik import config
+        old, config.MAIL_ADDRESS = config.MAIL_ADDRESS, ""
+        try:
+            t = tools.Tools(memory.Memory(Path(_TMP) / "mail.db"), lambda p: "")
+            self.assertIn("не подключена", t.call("mail", {"action": "list", "unread": True}))
+        finally:
+            config.MAIL_ADDRESS = old
+
+
+class FilesRequest(unittest.TestCase):
+    def test_requests(self):
+        """Что сделает код, если модель отказалась отвечать о документах или почте без инструмента."""
+        cases = {
+            "Найди резюме": ("documents", {"action": "find", "query": "резюме"}),
+            "Что в инструкции к роутеру?": ("documents", {"action": "read", "query": "инструкции роутеру",
+                                                           "question": "Что в инструкции к роутеру?"}),
+            "Было что-нибудь от Озона?": ("mail", {"action": "list", "unread": False, "query": "озона"}),
+            "Есть новые письма?": ("mail", {"action": "list", "unread": True}),
+            "Удали письмо от Озона": None,  # менять почту Спутник не умеет — отказ модели верный
+            "Отправь Ивану письмо": None,
+        }
+        for text, want in cases.items():
+            self.assertEqual(tools.files_request(text), want, text)
+
+
+class Budget(unittest.TestCase):
+    def test_attach_all_fits(self):
+        """Все группы не влезают: подключаются по важности, пока хватает места."""
+        t = tools.Tools(memory.Memory(Path(_TMP) / "budget.db"), lambda p: "")
+        t.route("найди договор")
+        t.attach_all(1500)
+        self.assertIn("documents", t.active)  # группа из слов фразы остаётся
+        self.assertLessEqual(tools.schema_tokens(t.schemas), 1500 + 400)
+        self.assertNotEqual(t.active, set(tools.GROUPS))
+        t.attach_all()
+        self.assertEqual(t.active, set(tools.GROUPS))
+
+
 if __name__ == "__main__":
     unittest.main()

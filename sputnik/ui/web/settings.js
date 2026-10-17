@@ -158,6 +158,31 @@ export class SettingsPanel {
     );
   }
 
+  filesSection() {
+    const pick = el("button", { type: "button", className: "btn quiet", textContent: "Добавить папку" });
+    pick.onclick = () => this.actions.pickFolder?.();
+    const mail = this.options.mail || {};
+    const pass = el("input", { type: "password", className: "text", placeholder: mail.password ? "Пароль сохранён" : "Пароль приложения",
+      autocomplete: "off", spellcheck: false });
+    const savePass = el("button", { type: "button", className: "btn quiet", textContent: "Сохранить и проверить" });
+    savePass.onclick = () => {
+      if (pass.value.trim()) this.actions.saveMailPassword?.(pass.value.trim());
+      else if (mail.password) this.actions.checkMail?.();
+      pass.value = "";
+    };
+    return this.section("Документы и почта",
+      el("p", { className: "hint", textContent: "«Найди договор аренды», «перескажи его», «открой второй» — по файлам PDF, Word и текстовым в выбранных папках. Выбирайте папки с документами, а не весь диск: Спутник читает в них до 5000 файлов." }),
+      this.row("Папки с документами", this.text("doc_dirs", "Например, /home/имя/Документы/Договоры"), "Несколько папок — через «;»"),
+      el("div", { className: "row buttons" }, pick),
+      this.options.documents ? el("p", { className: "status-line", textContent: this.options.documents }) : null,
+      el("p", { className: "hint", textContent: "«Есть новые письма?», «что пишет Иван?», «прочитай первое» — почта только читается: Спутник не отправляет и не удаляет письма и не помечает их прочитанными. Нужен пароль приложения, а не обычный пароль: Яндекс ID → «Безопасность» → «Пароли приложений» → «Почта». В настройках Яндекс Почты → «Почтовые программы» включите доступ по IMAP." }),
+      this.row("Адрес почты", this.text("mail", "имя@yandex.ru")),
+      this.row("Пароль приложения", pass, "Хранится на этом компьютере, в окно не возвращается"),
+      el("div", { className: "row buttons" }, savePass),
+      mail.status ? el("p", { className: "status-line", textContent: mail.status }) : null,
+    );
+  }
+
   commandsSection() {
     const list = this.options.commands || [];
     const items = list.map((c) => {
@@ -225,6 +250,7 @@ export class SettingsPanel {
         this.calendarWarning(),
         this.row("Город для погоды", this.text("city", "Например, Москва")),
       ),
+      this.filesSection(),
       this.commandsSection(),
       this.section("Окно",
         this.row("Космический фон", this.segmented("sky", [["off", "Выкл."], ["quiet", "Тихий"], ["normal", "Обычный"]])),

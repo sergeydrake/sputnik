@@ -101,6 +101,30 @@ def main():
             raise RuntimeError(f"в марте пять понедельников, найдено {len(found)}")
         return f"повторы и пояса: {agenda.describe(found[0])}"
 
+    def docs():
+        # Word-файл создаём, читаем и ищем во временной папке; PDF — что библиотека есть
+        import tempfile
+
+        import docx
+        import pypdf
+
+        from . import config, documents
+
+        with tempfile.TemporaryDirectory() as tmp:
+            d = docx.Document()
+            d.add_paragraph("Договор поставки: 100 ящиков")
+            d.save(Path(tmp) / "Договор.docx")
+            old = config.DOC_DIRS, documents.DB
+            config.DOC_DIRS, documents.DB = tmp, Path(tmp) / "index.db"
+            try:
+                documents.refresh()
+                found = [x["name"] for x in documents.search("договора поставки")]
+            finally:
+                config.DOC_DIRS, documents.DB = old
+        if found != ["Договор.docx"]:
+            raise RuntimeError(f"поиск вернул {found}")
+        return f"Word и поиск работают, pypdf {pypdf.__version__}"
+
     def vad():
         from .stt import SileroVAD
 
@@ -143,6 +167,7 @@ def main():
         return f"GigaAM загружен, тишина → «{r(np.zeros(16000, dtype=np.float32))}»"
 
     check("календарь (iCal)", calendar)
+    check("документы (Word, PDF)", docs)
     check("детектор речи (Silero)", vad)
     check("признаки голоса", fbank)
     check("onnxruntime", onnx)

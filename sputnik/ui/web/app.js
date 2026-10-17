@@ -352,6 +352,9 @@ async function main() {
     forget: () => bridge?.forgetVoice(),
     renameCommand: (oldName, newName) => bridge?.renameCommand(oldName, newName),
     deleteCommand: (name) => bridge?.deleteCommand(name),
+    pickFolder: () => bridge?.pickFolder(),
+    saveMailPassword: (value) => bridge?.saveMailPassword(value),
+    checkMail: () => bridge?.checkMail(),
   };
   $("messages").innerHTML = '<div class="empty">Скажите «Спутник, …» или напишите внизу</div>';
 
