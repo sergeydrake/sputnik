@@ -201,8 +201,16 @@ def plan(client, schemas: list[dict], text: str) -> list[dict]:
             if phrase := verbatim(str(args.get("text", "")).strip(), text):
                 steps.append({"say": phrase})
         else:
+            if name == "weather" and not _mentioned(args.get("city", ""), text):
+                args.pop("city", None)  # город модель додумала («Москва») — возьмём из настроек при запуске
             steps.append({"tool": name, "args": args})
     return steps
+
+
+def _mentioned(word: str, text: str) -> bool:
+    """Слово (без окончания) есть в словах пользователя: «Казани» ↔ «Казань»."""
+    stem = norm(word)[:max(3, len(word) - 2)]
+    return bool(stem) and stem in norm(text)
 
 
 def verbatim(phrase: str, source: str) -> str:
@@ -218,7 +226,10 @@ def verbatim(phrase: str, source: str) -> str:
             if s > score:
                 best, score = piece, s
     if score < 0.75:
-        return phrase
+        best = phrase
+    best = best.strip(" «»\"„“'.")  # кавычки из «скажи «…»» — не часть фразы
+    if not best:
+        return ""
     best = best[:1].upper() + best[1:]
     return best if best[-1:] in ".!?" else best + "."
 

@@ -915,7 +915,12 @@ _WEATHER = {0: "ясно", 1: "преимущественно ясно", 2: "п�
       city={"type": "string", "description": "Город по-русски"},
       days={"type": "integer", "description": "На сколько дней прогноз, 1–7 (по умолчанию 2: сегодня и завтра)",
             "optional": True})
-def weather(self: Tools, city: str, days: int = 2) -> str:
+def weather(self: Tools, city: str = "", days: int = 2) -> str:
+    from . import config
+
+    city = city or config.HOME_CITY  # выученная команда без города — город из настроек на момент запуска
+    if not city:
+        return "Город не назван, а в настройках Спутника (раздел «Календарь и сводка») он не задан."
     places = web.client.get("https://geocoding-api.open-meteo.com/v1/search",
                             params={"name": city, "language": "ru", "count": 1}).json().get("results")
     if not places:

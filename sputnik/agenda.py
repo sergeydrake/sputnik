@@ -24,14 +24,22 @@ def sources() -> list[str]:
     return config.CALENDAR_URL.split()
 
 
+WRONG_LINK = ("в настройках ссылка на страницу календаря, а нужен «Секретный адрес в формате iCal» — "
+              "он оканчивается на .ics. Google-календарь → «Настройки» → ваш календарь → «Интеграция календаря»")
+
+
 def _load(source: str) -> icalendar.Calendar:
     hit = _cache.get(source)
     if hit and time.time() - hit[0] < CACHE_S:
         return hit[1]
+    if "calendar.google.com" in source and "/ical/" not in source:  # «поделиться» (…/u/0?cid=…) или embed
+        raise ValueError(WRONG_LINK)
     if re.match(r"(?:https?|webcal)://", source):
         resp = web.client.get(re.sub(r"^webcal://", "https://", source))
         resp.raise_for_status()
         data = resp.content
+        if data.lstrip()[:15].lower().startswith((b"<!doctype", b"<html")):  # сайт отдал страницу, а не календарь
+            raise ValueError(WRONG_LINK)
     else:
         data = Path(source).expanduser().read_bytes()
     cal = icalendar.Calendar.from_ical(data)

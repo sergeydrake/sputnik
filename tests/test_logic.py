@@ -506,7 +506,12 @@ class Commands(unittest.TestCase):
 
     def test_verbatim(self):
         self.assertEqual(commands.verbatim("Бодое утро!", "скажи бодрое утро, поставь таймер"), "Бодрое утро.")
-        self.assertEqual(commands.verbatim("Хорошего дня", "открой почту"), "Хорошего дня")
+        self.assertEqual(commands.verbatim("Хорошего дня", "открой почту"), "Хорошего дня.")
+        self.assertEqual(commands.verbatim("«Работаем двадцать пять минут».", "скажи «Работаем двадцать пять минут» и "
+                                           "поставь таймер"), "Работаем двадцать пять минут.")
+        # город для погоды — только если его назвали, иначе из настроек при запуске
+        self.assertTrue(commands._mentioned("Казань", "скажи погоду в Казани"))
+        self.assertFalse(commands._mentioned("Москва", "скажи погоду на сегодня"))
 
     def test_run_with_confirmation(self):
         brain = llm.Brain(memory.Memory(Path(_TMP) / "commands.db"))
@@ -629,6 +634,11 @@ END:VCALENDAR
         t.said = "что у меня во вторник"  # день из слов, а не из даты модели
         out = t.call("calendar", {"date": "2026-01-01"})
         self.assertNotIn("01.01", out)
+
+    def test_wrong_link(self):
+        from sputnik import agenda
+        with self.assertRaisesRegex(ValueError, "Секретный адрес"):  # ссылка «поделиться» ведёт на страницу
+            agenda._load("https://calendar.google.com/calendar/u/0?cid=YWJj")
 
 
 if __name__ == "__main__":

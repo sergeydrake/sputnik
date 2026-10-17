@@ -101,8 +101,21 @@ export class SettingsPanel {
   // Строка текста: сохраняется, когда поле теряет фокус или нажат Enter
   text(key, placeholder) {
     const input = el("input", { type: "text", className: "text", value: this.values[key] || "", placeholder, spellcheck: false });
-    input.onchange = () => this.set({ [key]: input.value.trim() });
+    input.onchange = () => {
+      this.set({ [key]: input.value.trim() });
+      if (key === "calendar") this.calWarn.hidden = !this.wrongCalendar();
+    };
     return input;
+  }
+
+  wrongCalendar() {
+    // ссылка «поделиться» (…/u/0?cid=…) открывает страницу календаря, а не сам календарь
+    return (this.values.calendar || "").split(/\s+/).some((u) => u.includes("calendar.google.com") && !u.includes("/ical/"));
+  }
+
+  calendarWarning() {
+    return this.calWarn = el("p", { className: "hint warn", hidden: !this.wrongCalendar(),
+      textContent: "Это ссылка на страницу календаря, по ней Спутник календарь не прочитает. Нужен «Секретный адрес в формате iCal» — он начинается с https://calendar.google.com/calendar/ical/ и оканчивается на .ics." });
   }
 
   cards(key, items, describe) {
@@ -209,6 +222,7 @@ export class SettingsPanel {
         el("p", { className: "hint", textContent: "«Спутник, доброе утро» — встречи на сегодня, напоминания, погода и новости. «Что у меня в пятницу?», «Когда стоматолог?» — по календарю. Где взять ссылку: Google-календарь в браузере → шестерёнка → «Настройки» → слева ваш календарь → «Интеграция календаря» → «Секретный адрес в формате iCal». Календарь Спутник только читает. Ссылку никому не показывайте: по ней видно все встречи." }),
         this.row("Календарь", this.text("calendar", "https://calendar.google.com/calendar/ical/…/basic.ics"),
           "Несколько календарей — ссылки через пробел"),
+        this.calendarWarning(),
         this.row("Город для погоды", this.text("city", "Например, Москва")),
       ),
       this.commandsSection(),
