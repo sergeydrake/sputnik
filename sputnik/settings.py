@@ -34,6 +34,7 @@ FIELDS = {
     "city": ("HOME_CITY", config.HOME_CITY),            # город для погоды в утренней сводке
     "doc_dirs": ("DOC_DIRS", config.DOC_DIRS),          # папки с документами через «;»
     "mail": ("MAIL_ADDRESS", config.MAIL_ADDRESS),      # адрес почты; пароль — в mail.json
+    "mail_server": ("MAIL_SERVER", config.MAIL_SERVER),  # сервер IMAP; пусто — подбирается по адресу
 }
 
 # что нельзя применить на лету: требует перезагрузки соответствующей части

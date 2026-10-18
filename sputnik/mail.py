@@ -11,6 +11,7 @@ import email.utils
 import imaplib
 import json
 import re
+import socket
 from datetime import datetime
 from email.message import Message
 
@@ -43,6 +44,8 @@ def connected() -> bool:
 
 
 def _server() -> str:
+    if config.MAIL_SERVER.strip():
+        return config.MAIL_SERVER.strip()
     domain = config.MAIL_ADDRESS.rsplit("@", 1)[-1].lower()
     return SERVERS.get(domain, f"imap.{domain}")
 
@@ -82,6 +85,9 @@ def check() -> str:
         last_status = f"Вход выполнен, непрочитанных писем: {unseen}"
     except PermissionError as e:
         last_status = f"Не удалось войти: {e}"
+    except socket.gaierror:
+        last_status = (f"Не нашёл почтовый сервер {_server()}: проверьте адрес или впишите сервер IMAP "
+                       "(почта на своём домене в Яндексе — imap.yandex.ru)")
     except OSError as e:
         last_status = f"Нет связи с почтовым сервером ({type(e).__name__})"
     return last_status

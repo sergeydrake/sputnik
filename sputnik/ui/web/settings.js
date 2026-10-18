@@ -177,6 +177,8 @@ export class SettingsPanel {
       this.options.documents ? el("p", { className: "status-line", textContent: this.options.documents }) : null,
       el("p", { className: "hint", textContent: "«Есть новые письма?», «что пишет Иван?», «прочитай первое» — почта только читается: Спутник не отправляет и не удаляет письма и не помечает их прочитанными. Нужен пароль приложения, а не обычный пароль: Яндекс ID → «Безопасность» → «Пароли приложений» → «Почта». В настройках Яндекс Почты → «Почтовые программы» включите доступ по IMAP." }),
       this.row("Адрес почты", this.text("mail", "имя@yandex.ru")),
+      this.row("Сервер IMAP", this.text("mail_server", "Подбирается по адресу"),
+        "Нужен для почты на своём домене: если она в Яндексе — imap.yandex.ru"),
       this.row("Пароль приложения", pass, "Хранится на этом компьютере, в окно не возвращается"),
       el("div", { className: "row buttons" }, savePass),
       mail.status ? el("p", { className: "status-line", textContent: mail.status }) : null,

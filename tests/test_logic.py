@@ -771,6 +771,25 @@ class Mail(unittest.TestCase):
         finally:
             mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, mail.password = old
 
+    def test_server(self):
+        """Свой домен: сервер из настроек; не нашёлся — подсказка вписать сервер."""
+        import socket
+        from sputnik import config, mail
+
+        def missing(*a, **k):
+            raise socket.gaierror(-2, "Name or service not known")
+
+        old = (mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, config.MAIL_SERVER)
+        mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, config.MAIL_SERVER = missing, "me@chebnet.com", ""
+        try:
+            self.assertEqual(mail._server(), "imap.chebnet.com")
+            self.assertIn("imap.chebnet.com", mail.check())
+            self.assertIn("впишите сервер IMAP", mail.last_status)
+            config.MAIL_SERVER = " imap.yandex.ru "
+            self.assertEqual(mail._server(), "imap.yandex.ru")
+        finally:
+            mail.imaplib.IMAP4_SSL, config.MAIL_ADDRESS, config.MAIL_SERVER = old
+
     def test_not_connected(self):
         from sputnik import config
         old, config.MAIL_ADDRESS = config.MAIL_ADDRESS, ""

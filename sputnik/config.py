@@ -102,6 +102,8 @@ HOME_CITY = _env("HOME_CITY", "")
 DOC_DIRS = _env("DOC_DIRS", "")
 # Почта (только чтение, IMAP): адрес; пароль приложения хранится отдельно, в mail.json (см. sputnik/mail.py)
 MAIL_ADDRESS = _env("MAIL_ADDRESS", "")
+# Сервер IMAP, если его не подобрать по адресу (почта на своём домене в Яндексе — imap.yandex.ru). Пусто — по адресу
+MAIL_SERVER = _env("MAIL_SERVER", "")
 MAX_PHRASE_S = float(_env("MAX_PHRASE_S", "20"))
 
 # --- Активация ---
