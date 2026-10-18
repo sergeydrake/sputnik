@@ -829,5 +829,40 @@ class Budget(unittest.TestCase):
         self.assertEqual(t.active, set(tools.GROUPS))
 
 
+class EchoVoice(unittest.TestCase):
+    """Эхо, распознанное другими словами, узнаётся по голосу Спутника; один отпечаток на фразу."""
+
+    def test_echo_voice(self):
+        import numpy as np
+        from sputnik import main, voiceid
+
+        calls = []
+        vid = voiceid.VoiceID.__new__(voiceid.VoiceID)
+        vid._last, vid._own, vid.meta = (None, None), [], {}
+        vid.owner = np.array([1.0, 0.0])
+
+        def embed(audio, rate=16000):
+            calls.append(len(audio))
+            v = np.array([audio[0], audio[1]], dtype=float)
+            return v / np.linalg.norm(v)
+
+        vid.embed = embed
+        sputnik = main.Assistant.__new__(main.Assistant)
+        sputnik.voiceid = None
+        phrase = lambda x, y: np.concatenate([[x, y], np.zeros(32000)]).astype(np.float32)  # noqa: E731
+        self.assertFalse(sputnik.is_echo_voice(phrase(0, 1)))  # без узнавания голоса — по словам, как раньше
+        sputnik.voiceid = vid
+        self.assertFalse(sputnik.is_echo_voice(phrase(0, 1)))  # Спутник ещё ничего не сказал
+        vid.learn_own(phrase(0, 1), 16000)
+        echo = phrase(0.2, 1)
+        self.assertTrue(sputnik.is_echo_voice(echo))
+        self.assertFalse(sputnik.is_echo_voice(phrase(1, 0.2)))  # голос владельца
+        calls.clear()
+        sputnik.is_echo_voice(echo)
+        vid.similarity(echo)
+        self.assertEqual(len(calls), 1)
+        self.assertIsNone(vid.own_similarity(np.zeros(8000, dtype=np.float32)))  # короткая фраза
+
+
 if __name__ == "__main__":
     unittest.main()

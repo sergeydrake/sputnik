@@ -61,6 +61,8 @@ class VoiceID:
                                                      providers=["CPUExecutionProvider"])
         self._input = self._session.get_inputs()[0].name
         self._lock = threading.Lock()
+        self._last: tuple = (None, None)  # (фраза, отпечаток): эхо и «кто говорит» берут один отпечаток
+        self._own: list[np.ndarray] = []  # отпечатки последних фраз самого Спутника — чтобы узнать его эхо
         self.owner: np.ndarray | None = np.load(PRINT_FILE) if PRINT_FILE.exists() else None
         try:
             self.meta = json.loads(META_FILE.read_text(encoding="utf-8"))
@@ -95,11 +97,33 @@ class VoiceID:
             vec = self._session.run(None, {self._input: feat[None]})[0].flatten()
         return vec / (np.linalg.norm(vec) + 1e-9)
 
+    def _print(self, audio: np.ndarray, rate: int) -> np.ndarray:
+        if self._last[0] is not audio:
+            self._last = (audio, self.embed(audio, rate))
+        return self._last[1]
+
     def similarity(self, audio: np.ndarray, rate: int = 16000) -> float | None:
         """Похожесть на владельца от −1 до 1; None — образца нет или фраза слишком короткая."""
         if self.owner is None or len(audio) < MIN_SPEECH_S * rate:
             return None
-        return float(np.dot(self.embed(audio, rate), self.owner))
+        return float(np.dot(self._print(audio, rate), self.owner))
+
+    def learn_own(self, audio: np.ndarray, rate: int):
+        """Запомнить голос Спутника по его фразе (средний отпечаток последних 8 фраз)."""
+        if len(audio) < MIN_SPEECH_S * rate:
+            return
+        if rate != 16000:
+            import soxr
+
+            audio = soxr.resample(np.asarray(audio, dtype=np.float32), rate, 16000)
+        self._own = self._own[-7:] + [self.embed(audio)]
+
+    def own_similarity(self, audio: np.ndarray, rate: int = 16000) -> float | None:
+        """Похожесть на голос самого Спутника; None — он ещё ничего не сказал или фраза короткая."""
+        if not self._own or len(audio) < MIN_SPEECH_S * rate:
+            return None
+        own = np.mean(self._own, axis=0)
+        return float(np.dot(self._print(audio, rate), own / (np.linalg.norm(own) + 1e-9)))
 
     def enroll(self, phrases: list[np.ndarray], rate: int = 16000) -> dict:
         """Запомнить голос по нескольким фразам и подобрать порог под этот голос.

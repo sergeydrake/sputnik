@@ -82,6 +82,10 @@ MIC_RATE = 16000
 VAD_THRESHOLD = float(_env("VAD_THRESHOLD", "0.5"))
 SILENCE_END_MS = int(_env("SILENCE_END_MS", "1000"))  # пауза, после которой фраза считается законченной
 ECHO_TAIL_S = 1.5  # столько секунд после речи Спутника его же слова в микрофоне считаются эхом
+# Эхо по голосу: фраза в первые ECHO_VOICE_S секунд после речи Спутника, похожая на его голос не меньше
+# ECHO_VOICE_MIN и больше, чем на голос владельца, — эхо, даже если слова распознались иначе («порядку» → «пятку»)
+ECHO_VOICE_S = float(_env("ECHO_VOICE_S", "3"))
+ECHO_VOICE_MIN = float(_env("ECHO_VOICE_MIN", "0.45"))
 # Если фраза после паузы выглядит оборванной («и…», «напомни мне…», «ээ…»), ждём тишины подольше.
 SILENCE_EXTRA_MS = int(_env("SILENCE_EXTRA_MS", "2200"))
 SMART_PAUSE = _env("SMART_PAUSE", "1") == "1"

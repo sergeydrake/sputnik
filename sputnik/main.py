@@ -240,6 +240,19 @@ class Assistant:
         hits = sum(_known(w, said) for w in words)
         return hits == len(words) if len(words) <= 2 else hits >= len(words) * 0.8
 
+    def is_echo_voice(self, audio) -> bool:
+        """Фраза сказана голосом Спутника, а не владельца: его эхо, распознанное другими словами."""
+        if not self.voiceid:
+            return False
+        own = self.voiceid.own_similarity(audio)
+        if own is None:
+            return False
+        owner = self.voiceid.similarity(audio)
+        echo = own >= config.ECHO_VOICE_MIN and (owner is None or own > owner)
+        log("голос", f"{'эхо' if echo else 'не эхо'}: на Спутника {own:.2f}"
+                     + (f", на владельца {owner:.2f}" if owner is not None else ""))
+        return echo
+
     def busy(self) -> bool:
         """Спутник отвечает (думает или говорит) либо объявляет напоминание."""
         return self._turn_lock.locked() or self._speaking
@@ -265,6 +278,8 @@ class Assistant:
             self._speaking, self._turn_played = True, True
             now = time.monotonic()
             self._spoken = [(t, x) for t, x in self._spoken if now - t < 20] + [(now, text)]
+            if self.voiceid:
+                threading.Thread(target=self.voiceid.learn_own, args=(audio, self.voice.rate), daemon=True).start()
             try:
                 self.speaker.play(audio, self.voice.rate)
             finally:
@@ -821,6 +836,9 @@ class Assistant:
             # воспроизведение (буферы звука, подавление эха). Свои же слова сразу после речи — не реплика.
             if not barged and not addressed and after_speech < config.ECHO_TAIL_S and self.is_echo_tail(text):
                 log("фон", f"{text}  (эхо своих слов через {after_speech:.1f} с — пропускаю)")
+                continue
+            if not barged and not addressed and after_speech < config.ECHO_VOICE_S and self.is_echo_voice(audio):
+                log("фон", f"{text}  (эхо своего голоса через {after_speech:.1f} с — пропускаю)")
                 continue
             if self.brain.tools.dictating and self._dictate(text, addressed, request, audio):
                 continue
