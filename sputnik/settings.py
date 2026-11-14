@@ -23,8 +23,9 @@ FIELDS = {
     "barge": ("BARGE", config.BARGE),
     "emotions": ("EMOTIONS_ON", config.EMOTIONS_ON),
     "emotion_strength": (None, "normal"),   # quiet | normal | bright — сила выражений лица
-    "sky": (None, "normal"),                # off | quiet | normal — космический фон
-    "skin": (None, "sputnik"),              # sputnik | classic | mask | orb — облик лица
+    "sky": (None, "normal"),                # off | quiet | normal — яркость фона
+    "sky_theme": (None, "season"),          # space | winter | season — фон: космос, зима или зима с 15.12 по 14.01
+    "skin": (None, "sputnik"),              # sputnik | classic | mask | orb | snowglobe | snowman — облик лица
     "lip_delay": ("LIP_DELAY", config.LIP_DELAY),
     "system_log": (None, True),             # системные строки в журнале разговора
     "voice_id": ("VOICE_ID", config.VOICE_ID),

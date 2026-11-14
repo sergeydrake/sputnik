@@ -129,10 +129,15 @@ export class Face {
     if (!location.search.includes("nobloom")) this.composer.addPass(this.bloom);
     // фон — отдельной сценой после свечения: на мелких звёздах bloom даёт квадратные ореолы
     this.skyScene = new THREE.Scene();
-    this.sky = new Sky(this.skyScene, this.renderer.getPixelRatio(), this.look === "mask" ? "blue" : "gold");
+    this.sky = new Sky(this.skyScene, this.renderer.getPixelRatio(), this.look === "mask" ? "blue" : "gold", this.scene);
     const skyPass = new RenderPass(this.skyScene, this.camera);
     skyPass.clear = false;
     this.composer.addPass(skyPass);
+    // поверх всего — огоньки фона (гирлянды, звезда на ёлке): у обликов, где небо рисуется первым, они иначе
+    // оказались бы под силуэтами деревни
+    const overlayPass = new RenderPass(this.sky.overlay, this.camera);
+    overlayPass.clear = false;
+    this.composer.addPass(overlayPass);
     this.composer.addPass(new OutputPass());
     this.group = new THREE.Group();
     this.scene.add(this.group);
@@ -257,7 +262,7 @@ export class Face {
     // В узком окне голова должна целиком помещаться по ширине
     this.camera.position.z = 62 * (this.opts.distance || 1) * Math.max(1, 0.9 / this.camera.aspect); // distance: сцена урока — лицо мельче
     this.camera.updateProjectionMatrix();
-    this.sky?.resize(this.camera.aspect);
+    this.sky?.resize(this.camera.aspect, h);
   }
 
   setState(name) { if (STATES[name]) this.state = name; }

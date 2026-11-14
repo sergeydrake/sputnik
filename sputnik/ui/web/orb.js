@@ -85,10 +85,15 @@ export class OrbFace {
     this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.75, 0.45, 0.3);
     this.composer.addPass(this.bloom);
     this.skyScene = new THREE.Scene();
-    this.sky = new Sky(this.skyScene, this.renderer.getPixelRatio());
+    this.sky = new Sky(this.skyScene, this.renderer.getPixelRatio(), "gold", this.scene);
     const skyPass = new RenderPass(this.skyScene, this.camera);
     skyPass.clear = false;
     this.composer.addPass(skyPass);
+    // поверх всего — огоньки фона (гирлянды, звезда на ёлке): у обликов, где небо рисуется первым, они иначе
+    // оказались бы под силуэтами деревни
+    const overlayPass = new RenderPass(this.sky.overlay, this.camera);
+    overlayPass.clear = false;
+    this.composer.addPass(overlayPass);
     this.composer.addPass(new OutputPass());
     this.group = new THREE.Group();
     this.scene.add(this.group);
@@ -199,7 +204,7 @@ export class OrbFace {
     this.camera.aspect = w / h;
     this.camera.position.z = 62 * (this.opts.distance || 1) * Math.max(1, 0.9 / this.camera.aspect); // distance: сцена урока — лицо мельче
     this.camera.updateProjectionMatrix();
-    this.sky?.resize(this.camera.aspect);
+    this.sky?.resize(this.camera.aspect, h);
   }
 
   setState(name) { if (STATES[name]) this.state = name; }

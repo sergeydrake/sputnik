@@ -288,4 +288,35 @@ export const SKIN_ART = {
     <rect x="148" y="172" width="34" height="14" rx="7" fill="#FFF4D6"/><rect x="218" y="172" width="34" height="14" rx="7" fill="#FFF4D6"/>
     <path d="M176 248 h48" stroke="#FFF4D6" stroke-width="6" stroke-linecap="round"/>`,
     `<radialGradient id="ob-body" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="#5D7BC8"/><stop offset="1" stop-color="#16295A"/></radialGradient>`),
+  snowglobe: svg(`<path d="M118 300 L282 300 L304 352 L96 352 Z" fill="#7A4A26"/>
+    <rect x="88" y="350" width="224" height="16" rx="6" fill="#5B3820"/>
+    <rect x="114" y="294" width="172" height="9" rx="4" fill="#D9A548"/>
+    <circle cx="200" cy="180" r="128" fill="url(#sg-glass)" stroke="#BFD8FF" stroke-width="3" opacity=".95"/>
+    <ellipse cx="200" cy="268" rx="100" ry="30" fill="#C9D5EA"/>
+    <path d="M128 262 l18 -46 l18 46 Z M134 236 l12 -30 l12 30 Z" fill="#2E6B47"/>
+    <path d="M232 262 v-26 h40 v26 Z" fill="#7A4A2A"/><path d="M226 238 l26 -22 l26 22 Z" fill="#DCE5F4"/>
+    <rect x="246" y="244" width="10" height="10" fill="#FFC070"/>
+    <path d="M110 128 a100 100 0 0 1 60 -62" stroke="#fff" stroke-width="7" fill="none" stroke-linecap="round" opacity=".45"/>
+    <rect x="160" y="140" width="22" height="40" rx="11" fill="#FFE7A8"/><rect x="218" y="140" width="22" height="40" rx="11" fill="#FFE7A8"/>
+    <path d="M172 214 q28 14 56 0" stroke="#FFE7A8" stroke-width="5" fill="none" stroke-linecap="round"/>
+    ${[[150, 110], [250, 96], [282, 170], [118, 190], [196, 92], [236, 196]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="4" fill="#fff" opacity=".85"/>`).join("")}`,
+    `<radialGradient id="sg-glass" cx="45%" cy="40%" r="70%"><stop offset="0" stop-color="#22355F"/><stop offset="1" stop-color="#0E1A36"/></radialGradient>`),
+  snowman: svg(`<circle cx="200" cy="200" r="190" fill="url(#sm-halo)"/>
+    <circle cx="200" cy="335" r="80" fill="url(#sm-snow)"/>
+    <circle cx="200" cy="236" r="62" fill="url(#sm-snow)"/>
+    <circle cx="200" cy="128" r="74" fill="url(#sm-snow)"/>
+    <path d="M168 66 L176 26 L236 30 L240 72 Z" fill="#3E74C4" transform="rotate(-12 204 50)"/>
+    <rect x="160" y="62" width="88" height="10" rx="5" fill="#F4F6FB" transform="rotate(-12 204 50)"/>
+    <path d="M142 236 L86 200 M258 236 L314 200" stroke="#6B4630" stroke-width="8" stroke-linecap="round"/>
+    <ellipse cx="80" cy="192" rx="16" ry="19" fill="#C8323C"/><ellipse cx="320" cy="192" rx="16" ry="19" fill="#C8323C"/>
+    <path d="M142 186 q58 26 116 0 l0 20 q-58 26 -116 0 Z" fill="#C8323C"/>
+    <path d="M224 204 l14 54 l-22 6 l-10 -56 Z" fill="#C8323C"/><path d="M228 222 l9 -2 M232 240 l9 -2" stroke="#F6EEE4" stroke-width="5"/>
+    <ellipse cx="176" cy="116" rx="11" ry="14" fill="#1B1A26"/><ellipse cx="224" cy="116" rx="11" ry="14" fill="#1B1A26"/>
+    <circle cx="172" cy="110" r="4" fill="#fff"/><circle cx="220" cy="110" r="4" fill="#fff"/>
+    <ellipse cx="160" cy="146" rx="13" ry="8" fill="#FF8296" opacity=".55"/><ellipse cx="240" cy="146" rx="13" ry="8" fill="#FF8296" opacity=".55"/>
+    <path d="M198 128 L222 136 L198 140 Z" fill="#F08236"/>
+    <path d="M182 152 q18 14 36 0 q-18 6 -36 0 Z" fill="#4A2433" stroke="#4A2433" stroke-width="3" stroke-linejoin="round"/>
+    <circle cx="200" cy="246" r="6" fill="#1B1A26"/><circle cx="200" cy="272" r="6" fill="#1B1A26"/>`,
+    `<radialGradient id="sm-snow" cx="38%" cy="32%" r="80%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".75" stop-color="#E2EAF8"/><stop offset="1" stop-color="#B8C6E2"/></radialGradient>
+     <radialGradient id="sm-halo"><stop offset="0" stop-color="#BED7FF" stop-opacity=".35"/><stop offset="1" stop-color="#BED7FF" stop-opacity="0"/></radialGradient>`),
 };

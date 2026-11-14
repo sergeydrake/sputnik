@@ -53,11 +53,11 @@ export class SputnikFace extends OrbFace {
     this.ball.visible = this.ring.visible = this.core.visible = false; // тело «Планеты» не нужно
     // Звёзды у «Планеты» рисуются поверх сцены (её шар прозрачный). Шар спутника сплошной — небо рисуем
     // первым, сцену поверх него.
-    const [scenePass, bloomPass, skyPass, outputPass] = this.composer.passes;
+    const [scenePass, bloomPass, skyPass, overlayPass, outputPass] = this.composer.passes;
     skyPass.clear = true;
     scenePass.clear = false;
     scenePass.clearDepth = true;
-    this.composer.passes = [skyPass, scenePass, bloomPass, outputPass];
+    this.composer.passes = [skyPass, scenePass, bloomPass, overlayPass, outputPass];
     this.bloom.strength = 0.55;
     this.bloom.threshold = 0.55; // металл не должен светиться весь — только яркие блики и глаза
 

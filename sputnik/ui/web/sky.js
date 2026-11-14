@@ -1,5 +1,6 @@
 // Космический фон за лицом: туманность, три слоя звёзд, редкие падающие звёзды и маленький спутник на орбите.
 import * as THREE from "three";
+import { Winter } from "./winter.js";
 
 const nebulaVertex = `
   varying vec2 vUv;
@@ -79,8 +80,18 @@ export const SKY_LEVELS = { off: 0, quiet: 0.55, normal: 1 };
 
 const ADDITIVE = { transparent: true, depthWrite: false, depthTest: false, blending: THREE.AdditiveBlending };
 
+// Темы фона: космос или новогодняя зима (winter.js). ground — сцена лица: силуэты деревни рисуются в ней
+// первыми, чтобы лицо было перед ними.
 export class Sky {
-  constructor(scene, pixelRatio, palette = "gold") {
+  constructor(scene, pixelRatio, palette = "gold", ground = null) {
+    this.scene = scene;
+    this.ground = ground || scene;
+    this.overlay = new THREE.Scene(); // огоньки поверх всего (отдельный проход в конце)
+    this.pixelRatio = pixelRatio;
+    this.theme = "space";
+    this.winter = null;
+    this.aspect = 1;
+    this.height = 800;
     const pal = PALETTES[palette] || PALETTES.gold;
     const STAR_COLORS = pal.stars.map((c) => new THREE.Color(c));
     this.level = SKY_LEVELS.normal;
@@ -177,12 +188,29 @@ export class Sky {
 
   setLevel(name) { this.level = SKY_LEVELS[name] ?? SKY_LEVELS.normal; }
 
-  resize(aspect) { this.nebulaUniforms.uAspect.value = aspect; }
+  // space | winter; новогодний фон создаётся при первом включении
+  setTheme(name) {
+    this.theme = name === "winter" ? "winter" : "space";
+    if (this.theme === "winter" && !this.winter) {
+      this.winter = new Winter(this.scene, this.ground, this.pixelRatio, this.overlay);
+      this.winter.resize(this.aspect, this.height);
+    }
+  }
+
+  resize(aspect, height = this.height) {
+    this.aspect = aspect;
+    this.height = height;
+    this.nebulaUniforms.uAspect.value = aspect;
+    this.winter?.resize(aspect, height);
+  }
 
   update(t, dt, head) {
     this.shown += (this.level - this.shown) * (1 - Math.exp(-2 * dt));
     const level = this.shown;
-    this.root.visible = level > 0.01;
+    const winter = this.theme === "winter";
+    this.winter?.setVisible(winter && level > 0.01);
+    if (winter && level > 0.01) this.winter.update(t, dt, head, level);
+    this.root.visible = !winter && level > 0.01;
     if (!this.root.visible) return;
     this.nebulaUniforms.uTime.value = t;
     this.nebulaUniforms.uLevel.value = level;

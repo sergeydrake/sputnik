@@ -2,6 +2,8 @@
 import { Face, EMOTIONS } from "./face.js";
 import { OrbFace } from "./orb.js";
 import { SputnikFace } from "./sputnik.js";
+import { SnowGlobeFace } from "./snowglobe.js";
+import { SnowmanFace } from "./snowman.js";
 import { SettingsPanel } from "./settings.js";
 import { LessonDesk, bindLessonKeys, stageLevel, stageView } from "./lesson.js";
 import { SKIN_ART } from "./art.js";
@@ -22,7 +24,7 @@ let desk = null;
 
 // Пока идёт урок, лицо в главном окне не рисуется: оно есть на сцене, а видеокарта ноутбука одна.
 const NULL_FACE = {
-  setState() {}, speak() {}, stopSpeaking() {}, setEmotion() {}, dispose() {}, sky: { setLevel() {} },
+  setState() {}, speak() {}, stopSpeaking() {}, setEmotion() {}, dispose() {}, sky: { setLevel() {}, setTheme() {} },
   offsetX: 0, emotionScale: 1, state: "idle",
 };
 function pauseFace() {
@@ -37,6 +39,7 @@ function resumeFace() {
   face = null;
   setSkin(skin);
   face.sky.setLevel(skyLevel);
+  face.sky.setTheme(skyTheme());
   applyLog();
 }
 
@@ -204,8 +207,8 @@ function stageUpdate(st) {
   face.offsetX = side ? -15 : 0;
 }
 
-// Облики по порядку — так же их выбирают клавишами 1–4 на уроке (sputnik/lesson.py, SKIN_ORDER)
-const SKINS = ["sputnik", "classic", "mask", "orb"];
+// Облики по порядку — так же их выбирают клавишами 1–6 на уроке (sputnik/lesson.py, SKIN_ORDER)
+const SKINS = ["sputnik", "classic", "mask", "orb", "snowglobe", "snowman"];
 
 // Облик лица: первый спутник, золотая сетка, синяя маска или планета. Старое лицо останавливается, холст — новый.
 function setSkin(name) {
@@ -223,12 +226,13 @@ function setSkin(name) {
   try {
     // на сцене урока лицо мельче: рядом картинки, ракета, карта
     const opts = STAGE ? { distance: 1.3 } : {};
-    face = name === "orb" ? new OrbFace(canvas, head, opts) : name === "sputnik" ? new SputnikFace(canvas, head, opts)
-      : new Face(canvas, head, { look: name, ...opts });
+    const Skin = { orb: OrbFace, sputnik: SputnikFace, snowglobe: SnowGlobeFace, snowman: SnowmanFace }[name];
+    face = Skin ? new Skin(canvas, head, opts) : new Face(canvas, head, { look: name, ...opts });
   } catch (e) { // нет WebGL (сломанный драйвер): окно работает и без лица
     console.log(`лицо не нарисовать: ${e.message}`);
     face = NULL_FACE;
   }
+  face.sky.setTheme(skyTheme());
   if (prev) {
     face.sky.setLevel(skyLevel);
     face.emotionScale = prev.emotionScale;
@@ -238,12 +242,23 @@ function setSkin(name) {
 }
 
 let skyLevel = "normal";
+// Фон: космос, зима или по сезону — зима с 15 декабря по 14 января (?theme=winter|space — для демо)
+let skyThemeSetting = params.get("theme") || "season";
+function skyTheme(date = new Date()) {
+  if (skyThemeSetting !== "season") return skyThemeSetting === "winter" ? "winter" : "space";
+  const m = date.getMonth() + 1, d = date.getDate();
+  return (m === 12 && d >= 15) || (m === 1 && d <= 14) ? "winter" : "space";
+}
 
 // настройки, которые действуют в самом окне
+// «По сезону»: окно может быть открыто неделями — раз в час проверяем, не наступила ли зима
+setInterval(() => face?.sky.setTheme(skyTheme()), 3600 * 1000);
+
 function applyLocal(v) {
   if ("skin" in v) setSkin(v.skin);
   if ("sky" in v) skyLevel = v.sky;
   if ("sky" in v) face.sky.setLevel(v.sky);
+  if ("sky_theme" in v) { skyThemeSetting = v.sky_theme; face.sky.setTheme(skyTheme()); }
   if ("emotion_strength" in v) face.emotionScale = { quiet: 0.6, normal: 1, bright: 1.4 }[v.emotion_strength] ?? 1;
   if ("emotions" in v && !v.emotions) face.setEmotion("нейтрально");
 }
@@ -386,7 +401,7 @@ async function main() {
   } else {
     setTimeout(() => setState("dialog"), 1500);
     panel.update({ style: "butler", model: "sputnik-tlite", tts: "clone", always_listen: false, pause_ms: 1000,
-      smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "sputnik", emotions: true, emotion_strength: "normal", sky: "normal",
+      smart_pause: true, vad_threshold: 0.5, barge: "name", skin: "sputnik", emotions: true, emotion_strength: "normal", sky: "normal", sky_theme: params.get("theme") || "season",
       lip_delay: 0.12, system_log: true, voice_id: true, guests: "answer", dialog_s: 40,
       calendar: params.has("calendar") ? "https://calendar.google.com/calendar/ical/…/basic.ics" : "", city: "Москва" }, {
       styles: [{ id: "butler", title: "Дворецкий", about: "На «вы» и «сэр», невозмутимо, с тонкой британской иронией" },

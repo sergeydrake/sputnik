@@ -124,6 +124,11 @@ class Speech(unittest.TestCase):
         self.assertEqual(self.say("В 7:05."), "В семь ноль пять.")
         self.assertEqual(self.say("CosyVoice3"), "CosyVoice3")
 
+    def test_stress_mark_kept(self):
+        # знак ударения из поля «как произносить» доходит до синтеза (и клон, и Piper его слушаются)
+        self.assertEqual(self.say("Васили́са, привет!"), "Васили́са, привет!")
+        self.assertEqual(tts.clean("Ми́рон"), "Ми́рон")
+
 
 class Answers(unittest.TestCase):
     """Brain.ask с подменённой моделью: что прозвучит."""

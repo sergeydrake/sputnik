@@ -12,7 +12,7 @@ const KIND_HELP = {
   say: "→ — следующий шаг",
   quiz: "Держите пробел, пока ребёнок отвечает. Y — засчитать, N — не то, H — подсказка",
   game: "→ — следующая команда",
-  skin: "Дети выбирают облик: 1 — спутник, 2 — золото, 3 — маска, 4 — планета",
+  skin: "Дети выбирают облик: 1 — спутник, 2 — золото, 3 — маска, 4 — планета, 5 — снежный шар, 6 — снеговик",
   free: "Держите пробел, пока ребёнок задаёт вопрос. Спутник ответит сам",
   launch: "Спутник сам считает и слушает крик «Поехали!». R — запустить ещё раз",
   freeze: "Музыка играет и обрывается сама. Esc — остановить, → — закончить игру и дальше",
@@ -25,7 +25,7 @@ const LAUNCH_RU = { count: "отсчёт", listen: "слушаю крик", weak
 const FREEZE_RU = { dance: "музыка", freeze: "замри!", done: "закончили" };
 const MAZE_RU = { edit: "составляем программу", run: "летит", crash: "врезалась в астероид", edge: "вылетела за край",
   short: "программа кончилась раньше", win: "долетела!" };
-const SKIN_NAMES = { sputnik: "Спутник", classic: "Золото", mask: "Маска", orb: "Планета" };
+const SKIN_NAMES = { sputnik: "Спутник", classic: "Золото", mask: "Маска", orb: "Планета", snowglobe: "Снежный шар", snowman: "Снеговик" };
 
 // Клавиша → команда урока. Кликер для презентаций шлёт PageDown/PageUp — они тоже работают.
 // По коду клавиши, а не по букве: работает и в русской раскладке.
@@ -33,7 +33,7 @@ export function lessonKey(e) {
   const map = {
     ArrowRight: ["next"], PageDown: ["next"], Enter: ["next"], ArrowLeft: ["back"], PageUp: ["back"],
     KeyR: ["repeat"], KeyY: ["yes"], KeyN: ["no"], KeyH: ["hint"], KeyM: ["praise"],
-    Digit1: ["skin", "1"], Digit2: ["skin", "2"], Digit3: ["skin", "3"], Digit4: ["skin", "4"], Escape: ["hush"],
+    Digit1: ["skin", "1"], Digit2: ["skin", "2"], Digit3: ["skin", "3"], Digit4: ["skin", "4"], Digit5: ["skin", "5"], Digit6: ["skin", "6"], Escape: ["hush"],
   };
   return map[e.code] || null;
 }
@@ -271,7 +271,7 @@ export class LessonDesk {
         ${st.kind === "quiz" ? this.quiz(s, st) : ""}
         ${st.kind === "game" ? this.game(s, st) : ""}
         ${st.kind === "skin" ? `<div class="ld-meta">Сейчас: ${SKIN_NAMES[s.stage.skin]}</div>
-          <div class="ld-skins">${["sputnik", "classic", "mask", "orb"].map((k, i) =>
+          <div class="ld-skins">${Object.keys(SKIN_NAMES).map((k, i) =>
             `<button class="btn${s.stage.skin === k ? " primary" : ""}" data-act="key" data-key="skin" data-arg="${i + 1}">${i + 1} · ${SKIN_NAMES[k]}</button>`).join("")}</div>` : ""}
         ${st.kind === "free" ? this.heard(s) : ""}
         ${st.kind === "launch" ? this.launchPanel(s, st) : ""}

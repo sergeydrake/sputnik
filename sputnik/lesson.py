@@ -38,8 +38,9 @@ PICTURES = {
 }
 SKINS = {"спутник": "sputnik", "sputnik": "sputnik", "золото": "classic", "золотое лицо": "classic", "classic": "classic",
          "маска": "mask", "синяя маска": "mask", "mask": "mask",
-         "планета": "orb", "orb": "orb"}
-SKIN_ORDER = ("sputnik", "classic", "mask", "orb")  # клавиши 1–4
+         "планета": "orb", "orb": "orb",
+         "снежный шар": "snowglobe", "шар": "snowglobe", "snowglobe": "snowglobe", "снеговик": "snowman", "snowman": "snowman"}
+SKIN_ORDER = ("sputnik", "classic", "mask", "orb", "snowglobe", "snowman")  # клавиши 1–6
 KINDS = {"реплика": "say", "загадка": "quiz", "вопрос": "quiz", "зарядка": "game", "облик": "skin",
          "вопросы": "free", "запуск": "launch", "замри": "freeze", "маршрут": "maze", "выбор": "choice"}
 SOUNDS = ("бип", "верно", "взлёт")
@@ -53,7 +54,8 @@ WRONG = ("Не совсем. Попробуйте ещё!", "Хм, нет. Кт�
 HINT_INTRO = "Подсказка."
 PRAISE = ("Молодцы!", "Здорово!", "Вот это да!", "Отлично, ребята!")
 THINK = ("Хм, сейчас подумаю.", "Интересный вопрос!", "Так-так, сейчас.")
-SKIN_SAID = {"sputnik": "Теперь я снова спутник!", "classic": "Теперь я золотой!", "mask": "Теперь я синяя маска!", "orb": "Теперь я планета!"}
+SKIN_SAID = {"sputnik": "Теперь я снова спутник!", "classic": "Теперь я золотой!", "mask": "Теперь я синяя маска!", "orb": "Теперь я планета!",
+             "snowglobe": "Теперь я снежный шар!", "snowman": "Теперь я снеговик!"}
 KID_DUNNO = config.KID_DUNNO
 # Запуск ракеты
 COUNT = ("Один!", "Два!", "Три!", "Четыре!", "Пять!", "Шесть!", "Семь!", "Восемь!", "Девять!", "Десять!")

@@ -449,7 +449,7 @@ def main():
     channel.registerObject("bridge", bridge)
     view.page().setWebChannel(channel)
     url = QUrl.fromLocalFile(str(WEB / "index.html"))
-    url.setQuery(f"look={prefs['skin']}")  # облик сразу, без мелькания прежнего
+    url.setQuery(f"look={prefs['skin']}&theme={prefs['sky_theme']}")  # облик и фон сразу, без мелькания прежних
     view.load(url)
     window.setCentralWidget(view)
     window.show()
@@ -474,7 +474,7 @@ def main():
         schannel.registerObject("bridge", bridge)
         sview.page().setWebChannel(schannel)
         surl = QUrl.fromLocalFile(str(WEB / "index.html"))
-        surl.setQuery(f"stage=1&look={skin}")
+        surl.setQuery(f"stage=1&look={skin}&theme={settings.load()['sky_theme']}")
         sview.load(surl)
         w.setCentralWidget(sview)
         other = [s for s in app.screens() if s is not window.screen()]
