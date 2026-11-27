@@ -18,13 +18,26 @@ const KIND_HELP = {
   freeze: "Музыка играет и обрывается сама. Esc — остановить, → — закончить игру и дальше",
   maze: "Пробел — ребёнок говорит команды (вверх, вниз, вправо, влево). Y — пуск, N — стереть последнюю, R — всё заново",
   choice: "Дети выбирают: нажмите 1, 2 или 3 (или ребёнок скажет в микрофон)",
+  truth: "Держите пробел, пока дети кричат «правда» или «небылица». Y — ответили верно, N — неверно",
+  flake: "Музыка играет и обрывается сама. → — задание выполнено, следующий раунд (во время музыки — остановить сразу)",
+  call: "Спутник сам просит позвать шёпотом, голосом и громко и слушает микрофон. R — заново",
+  tree: "Три попытки рассмешить ёлку, гирлянда загорается от смеха. R — заново",
+  blizzard: "Дети дуют в микрофон — ветер уносит тучу. Крик не считается. R — заново",
+  song: "Хоровод: мелодия играет, строки на экране. Со своей музыкой → — следующая строка. R — сначала",
 };
+const FLAKE_RU = { pass: "передают снежинку", stop: "стоп!", task: "задание — нажмите →, когда выполнят", done: "закончили" };
+const CALL_RU = { say: "Спутник объясняет", listen: "слушаю", ok: "получилось", retry: "ещё попытка", done: "Дед Мороз услышал" };
+const CALL_NAME = { 1: "шёпотом", 5: "голосом", 10: "громко" };
+const TREE_RU = { say: "Спутник просит", listen: "слушаю смех", glow: "гирлянда разгорается", done: "ёлка горит" };
+const BLIZZARD_RU = { listen: "дуют", more: "ещё попытка", done: "туча улетела" };
 const ARROW = { up: "↑", down: "↓", right: "→", left: "←" };
 const ARROW_RU = { up: "вверх", down: "вниз", right: "вправо", left: "влево" };
 const LAUNCH_RU = { count: "отсчёт", listen: "слушаю крик", weak: "крик слабоват — ещё попытка", fly: "взлетела!" };
 const FREEZE_RU = { dance: "музыка", freeze: "замри!", done: "закончили" };
 const MAZE_RU = { edit: "составляем программу", run: "летит", crash: "врезалась в астероид", edge: "вылетела за край",
   short: "программа кончилась раньше", win: "долетела!" };
+// Слово-награда: собранные буквы, остальные — точки
+const wordText = (w) => w?.word ? [...w.word].map((ch, i) => (w.got[i] ? ch : "·")).join(" ") : "";
 const SKIN_NAMES = { sputnik: "Спутник", classic: "Золото", mask: "Маска", orb: "Планета", snowglobe: "Снежный шар", snowman: "Снеговик" };
 
 // Клавиша → команда урока. Кликер для презентаций шлёт PageDown/PageUp — они тоже работают.
@@ -218,7 +231,12 @@ export class LessonDesk {
         ${st.correct.length ? `<div class="ld-meta">Если верно:</div>${this.lines(st.correct)}` : ""}
         ${st.commands.length ? `<div class="ld-meta">Команды:</div>${this.lines(st.commands)}` : ""}
         ${st.kind === "launch" ? `<div class="ld-meta">Отсчёт с ${st.count}, потом крик «Поехали!»</div>` : ""}
-        ${st.kind === "freeze" ? `<div class="ld-meta">Раундов: ${st.rounds}</div>` : ""}
+        ${st.kind === "song" ? `<div class="ld-meta">Песня (${st.music ? "своя музыка" : `мелодия «${esc(st.melody || "ёлочка")}»`}):</div><ol class="ld-cmds">${st.lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ol>` : ""}
+        ${st.kind === "freeze" ? `<div class="ld-meta">Раундов: ${st.rounds}${st.poses?.length ? ` · позы: ${esc(st.poses.join(", "))}` : ""}</div>` : ""}
+        ${st.kind === "flake" ? `<div class="ld-meta">Раундов: ${Math.min(st.rounds, st.commands.length)}</div>` : ""}
+        ${st.kind === "truth" ? `<div class="ld-meta">Ответ: ${esc(st.answers[0])}</div>` : ""}
+        ${st.snare?.length ? `<div class="ld-meta">Подвох: ${esc(st.snare.join(", "))}</div>` : ""}
+        ${st.reward ? `<div class="ld-meta">Награда: буква «${esc(st.reward)}»</div>` : ""}
         ${st.kind === "maze" ? `<div class="ld-meta">Карта (цель — ${esc(st.target)}):</div>${mapText(st.maze)}` : ""}
         ${st.options.length ? `<div class="ld-meta">Варианты:</div>${this.lines(st.options.map((o) => o.text))}
           <div class="ld-meta">${st.options.map((o, i) => `${i + 1} → «${esc(o.step)}»`).join(" · ")}</div>` : ""}
@@ -227,7 +245,7 @@ export class LessonDesk {
     return `
       <div class="ld-top">
         <button class="btn" data-act="close">← Все уроки</button>
-        <div class="ld-title">${esc(sc.title)}</div><div class="spacer"></div>${prep}
+        <div class="ld-title">${esc(sc.title)}</div>${sc.word ? `<span class="ld-word">слово: ${esc(sc.word)}</span>` : ""}<div class="spacer"></div>${prep}
         <button class="btn" data-act="rehearse" title="Как урок, но в журнал пишется, что услышал Спутник">Репетиция</button>
         <button class="btn primary" data-act="start">Начать урок</button>
         <button class="icon" data-act="hide" title="Свернуть"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
@@ -274,9 +292,18 @@ export class LessonDesk {
           <div class="ld-skins">${Object.keys(SKIN_NAMES).map((k, i) =>
             `<button class="btn${s.stage.skin === k ? " primary" : ""}" data-act="key" data-key="skin" data-arg="${i + 1}">${i + 1} · ${SKIN_NAMES[k]}</button>`).join("")}</div>` : ""}
         ${st.kind === "free" ? this.heard(s) : ""}
+        ${s.mic_silent && ["launch", "call", "tree", "blizzard"].includes(st.kind)
+          ? `<div class="ld-meta warn">Микрофон молчит — похоже, выключен. Игра пройдёт сама, но лучше включить микрофон.</div>` : ""}
         ${st.kind === "launch" ? this.launchPanel(s, st) : ""}
         ${st.kind === "freeze" ? this.freezePanel(s) : ""}
         ${st.kind === "maze" ? this.mazePanel(s, st) : ""}
+        ${st.kind === "truth" ? this.truthPanel(s, st) : ""}
+        ${st.kind === "flake" ? this.flakePanel(s) : ""}
+        ${st.kind === "call" ? this.callPanel(s) : ""}
+        ${st.kind === "tree" ? this.treePanel(s) : ""}
+        ${st.kind === "blizzard" ? this.blizzardPanel(s) : ""}
+        ${st.kind === "song" ? this.songPanel(s, st) : ""}
+        ${st.reward ? `<div class="ld-meta">Награда за шаг: буква «${esc(st.reward)}»</div>` : ""}
         ${st.kind === "choice" ? `<div class="ld-skins">${st.options.map((o, i) =>
           `<button class="btn${i ? "" : " primary"}" data-act="key" data-key="skin" data-arg="${i + 1}">${i + 1} · ${esc(o.text)} → «${esc(o.step)}»</button>`).join("")}</div>${this.heard(s)}` : ""}
         ${st.goto ? `<div class="ld-meta">Дальше → «${esc(st.goto)}»</div>` : ""}`;
@@ -287,6 +314,7 @@ export class LessonDesk {
       <div class="ld-top">
         <div class="ld-title">${esc(sc.title)}</div>
         <span class="ld-progress">шаг ${Math.max(0, Math.min(s.index + 1, n))} из ${n}</span>
+        ${s.word?.word ? `<span class="ld-word" title="Слово из букв-наград">${esc(wordText(s.word))}</span>` : ""}
         <span class="ld-time">${fmtTime(performance.now() / 1000 - this.elapsedAt)}</span>
         <span class="ld-status st-${s.status}"><span class="dot"></span>${STATUS[s.status] || s.status}</span>
         ${s.rehearsal ? '<span class="ld-rehearsal">Репетиция</span>' : ""}
@@ -307,7 +335,7 @@ export class LessonDesk {
             <div><kbd>Пробел</kbd> держать — слушает</div><div><kbd>Y</kbd> верно · пуск ракеты</div>
             <div><kbd>N</kbd> не то · стереть команду</div><div><kbd>H</kbd> подсказка</div>
             <div><kbd>R</kbd> повторить · заново</div><div><kbd>M</kbd> похвалить</div>
-            <div><kbd>1</kbd>–<kbd>4</kbd> облик · выбор в сказке</div><div><kbd>Esc</kbd> замолчать</div>
+            <div><kbd>1</kbd>–<kbd>6</kbd> облик · выбор в сказке</div><div><kbd>Esc</kbd> замолчать</div>
           </div>
         </aside>
       </div>`;
@@ -339,6 +367,51 @@ export class LessonDesk {
     return `<div class="ld-meta">${l ? `Попытка ${l.attempt}: ${LAUNCH_RU[l.phase]}${l.phase === "count" ? ` — ${l.n}` : ""}` : "Ракета на старте"}</div>
       <div class="ld-level" title="Черта — сколько нужно для взлёта (строка «громкость:» в уроке)"><i></i><b style="left:${st.loudness * 10}%"></b></div>
       <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Запустить ещё раз</button></div>`;
+  }
+
+  truthPanel(s, st) {
+    return `<div class="ld-meta">Ответ: <b>${esc(st.answers[0])}</b>${s.answered ? ' · <b class="ld-ok">ответили</b>' : ""}</div>
+      ${st.hints.length ? `<div class="ld-meta">Пояснение после ответа:</div>${this.lines(st.hints)}` : ""}
+      ${this.heard(s)}
+      <div class="ld-skins">
+        <button class="btn primary" data-act="key" data-key="yes">Y · Ответили верно</button>
+        <button class="btn" data-act="key" data-key="no">N · Ответили неверно</button>
+      </div>`;
+  }
+
+  flakePanel(s) {
+    const f = s.flake;
+    return `<div class="ld-meta">${f ? `Раунд ${f.round} из ${f.rounds}: ${FLAKE_RU[f.phase]}` : "Игра остановлена"}</div>
+      ${f?.task ? `<div class="ld-note">Задание: ${esc(f.task)}</div>` : ""}
+      <div class="ld-skins"><button class="btn primary" data-act="key" data-key="next">→ ${f?.phase === "pass" ? "Остановить музыку" : "Дальше"}</button></div>`;
+  }
+
+  callPanel(s) {
+    const c = s.call;
+    return `<div class="ld-meta">${c ? `Зовём ${CALL_NAME[c.target]}: ${CALL_RU[c.phase]}${c.peak != null ? ` (громкость ${Math.round(c.peak * 100)})` : ""}` : "Игра остановлена"}</div>
+      <div class="ld-level" title="Громкость в микрофоне; черты — шёпот, голос, громко"><i></i><b style="left:45%"></b><b style="left:75%"></b></div>
+      <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Заново</button></div>`;
+  }
+
+  treePanel(s) {
+    const t = s.tree;
+    return `<div class="ld-meta">${t ? `Попытка ${t.attempt} из ${t.tries}: ${TREE_RU[t.phase]} · гирлянда ${Math.round(t.lit * 100)}%` : "Игра остановлена"}</div>
+      <div class="ld-level"><i></i></div>
+      <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Заново</button></div>`;
+  }
+
+  blizzardPanel(s) {
+    const b = s.blizzard;
+    return `<div class="ld-meta">${b ? `Попытка ${b.attempt}: ${BLIZZARD_RU[b.phase]} · туча унесена на ${Math.round(b.progress * 100)}%` : "Игра остановлена"}</div>
+      <div class="ld-level" title="Сила дуновения (крик не считается)"><i></i></div>
+      <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Заново</button></div>`;
+  }
+
+  songPanel(s, st) {
+    const g = s.song;
+    return `<div class="ld-meta">${g ? (g.phase === "done" ? "Песня спета" : g.manual ? "Играет ваша музыка — → следующая строка" : "Играет мелодия, строки идут сами") : "Песня остановлена"}</div>
+      <ol class="ld-cmds">${st.lines.map((l, i) => `<li class="${g && i === g.at ? "next" : g && i < g.at ? "done" : ""}">${esc(l)}</li>`).join("")}</ol>
+      <div class="ld-skins"><button class="btn" data-act="key" data-key="repeat">R · Сначала</button></div>`;
   }
 
   freezePanel(s) {
@@ -387,7 +460,7 @@ export function stageLevel(value) {
   levelLoop = true;
   const step = () => {
     level += (Math.max(levelTarget, level * 0.97) - level) * 0.25; // вверх быстро, вниз медленно
-    document.getElementById("stage-launch")?.style.setProperty("--lvl", level.toFixed(3));
+    document.body.style.setProperty("--lvl", level.toFixed(3)); // ракета, ёлка, шкала зова, вьюга
     if (Math.abs(level - levelTarget) > 0.002) requestAnimationFrame(step);
     else levelLoop = false;
   };
@@ -429,22 +502,97 @@ function mazeView(el, m) {
     `<span class="${i === m.at ? "at" : i < m.at ? "done" : ""}">${ARROW[d]}</span>`).join("");
 }
 
+let wordShown = "";
+// Слово-награда: снежинки с буквами вверху экрана; новая буква прилетает
+function wordView(el, w) {
+  const on = !!w?.word;
+  el.classList.toggle("show", on);
+  if (!on) { wordShown = ""; return; }
+  const key = w.word + w.got.join();
+  if (key === wordShown) return;
+  const was = wordShown;
+  wordShown = key;
+  el.classList.toggle("done", w.got.every(Boolean));
+  el.innerHTML = [...w.word].map((ch, i) => `<div class="sw-flake${w.got[i] ? " got" : ""}${w.got[i] && i === w.new && was ? " new" : ""}">
+    ${ART["снежинка"]}<span>${w.got[i] ? esc(ch) : ""}</span></div>`).join("");
+}
+
+function treeView(el, t) {
+  el.classList.toggle("show", !!t);
+  if (!t) return;
+  if (!el.firstChild) el.innerHTML = `<div class="st-tree">${ART["ёлка"]}</div>`;
+  el.dataset.phase = t.phase;
+  const bulbs = [...el.querySelectorAll(".bulb")];
+  const lit = Math.round(t.lit * bulbs.length);
+  bulbs.forEach((b) => b.classList.toggle("on", +b.style.getPropertyValue("--n") < lit));
+}
+
+function callView(el, c) {
+  el.classList.toggle("show", !!c);
+  if (!c) return;
+  if (!el.firstChild) {
+    el.innerHTML = `<div class="sc-meter"><i></i>${[1, 5, 10].map((n) => `<div class="sc-mark" data-n="${n}"><span></span></div>`).join("")}</div>`;
+  }
+  el.dataset.phase = c.phase;
+  el.querySelectorAll(".sc-mark").forEach((m) => m.classList.toggle("on", +m.dataset.n === c.target));
+}
+
+// Хоровод: три строки — прошлая, текущая (крупно) и следующая
+function songView(el, g) {
+  el.classList.toggle("show", !!g);
+  if (!g) return;
+  const at = Math.max(g.at, 0);
+  el.innerHTML = [at - 1, at, at + 1].map((i) => `<div class="ss-line${i === at && g.at >= 0 ? " cur" : ""}">${i >= 0 && g.lines[i] ? esc(g.lines[i]) : "&nbsp;"}</div>`).join("");
+}
+
+function blizzardView(el, b) {
+  el.classList.toggle("show", !!b);
+  if (!b) return;
+  const pic = b.picture || "снеговик";
+  if (el.dataset.pic !== pic) {
+    el.dataset.pic = pic;
+    el.innerHTML = `<div class="sb-pic"><div class="sp-art">${ART[pic] || ""}</div>
+      <div class="sb-cloud"><svg viewBox="0 0 400 300"><defs><radialGradient id="sb-g" cx="40%" cy="30%" r="80%">
+        <stop offset="0" stop-color="#E4EAF6"/><stop offset="1" stop-color="#8E99B8"/></radialGradient></defs>
+        <g fill="url(#sb-g)">${[[110, 180, 70], [180, 130, 85], [270, 140, 75], [320, 195, 55], [70, 215, 45], [200, 210, 80], [280, 220, 60]]
+          .map(([x, y, r]) => `<circle cx="${x}" cy="${y}" r="${r}"/>`).join("")}</g>
+        <path d="M150 180 q14 12 28 0 M222 180 q14 12 28 0" stroke="#4A5068" stroke-width="7" fill="none" stroke-linecap="round"/>
+        <ellipse cx="200" cy="222" rx="13" ry="9" fill="#4A5068"/>
+        <ellipse cx="136" cy="206" rx="15" ry="9" fill="#F2A3B4" opacity=".6"/><ellipse cx="264" cy="206" rx="15" ry="9" fill="#F2A3B4" opacity=".6"/>
+        </svg></div></div>`; // сонная тучка: ветер её будит и уносит
+  }
+  el.dataset.phase = b.phase;
+  el.style.setProperty("--gone", b.progress.toFixed(3));
+}
+
 export function stageView(root, stage) {
-  const busy = !!(stage.launch || stage.maze);
-  const pic = !busy && stage.picture && ART[stage.picture];
+  const busy = !!(stage.launch || stage.maze || stage.tree || stage.call || stage.blizzard || stage.song);
+  const picName = stage.picture || (stage.flake ? "снежинка" : "");
+  const pic = !busy && picName && ART[picName];
   root.querySelector("#stage-pic").innerHTML = pic ? `<div class="sp-art">${pic}</div><div class="sp-cap">${esc(stage.caption)}</div>` : "";
   root.querySelector("#stage-pic").classList.toggle("show", !!pic);
+  root.querySelector("#stage-pic").classList.toggle("spin", !!stage.flake && stage.flake.phase === "pass");
   const cards = root.querySelector("#stage-cards");
   cards.classList.toggle("show", !!stage.cards);
   document.body.classList.toggle("cards-on", !!stage.cards);
   cards.querySelectorAll("[data-skin]").forEach((c) => c.classList.toggle("on", c.dataset.skin === stage.skin));
   launchView(root.querySelector("#stage-launch"), stage.launch);
   mazeView(root.querySelector("#stage-maze"), stage.maze);
+  wordView(root.querySelector("#stage-word"), stage.word);
+  treeView(root.querySelector("#stage-tree"), stage.tree);
+  callView(root.querySelector("#stage-call"), stage.call);
+  blizzardView(root.querySelector("#stage-blizzard"), stage.blizzard);
+  songView(root.querySelector("#stage-song"), stage.song);
+  // надпись крупно: «замри», «горячая снежинка», ответ в «правде или небылице»
   const banner = root.querySelector("#stage-banner");
-  const f = stage.freeze;
-  banner.textContent = f ? { dance: "Танцуем!", freeze: "Замри!", done: "Молодцы!" }[f.phase] : "";
-  banner.dataset.phase = f?.phase || "";
-  banner.classList.toggle("show", !!f);
+  const f = stage.freeze, fl = stage.flake;
+  const [text, phase] = f ? [{ dance: "Танцуем!", freeze: "Замри!", done: "Молодцы!" }[f.phase], f.phase]
+    : fl ? [{ pass: "Передаём!", stop: "Стоп!", task: "Стоп!", done: "Молодцы!" }[fl.phase], { pass: "dance", stop: "freeze", task: "freeze", done: "done" }[fl.phase]]
+    : stage.truth ? [stage.truth === "правда" ? "Правда!" : "Небылица!", stage.truth === "правда" ? "yes" : "no"]
+    : ["", ""];
+  banner.textContent = text;
+  banner.dataset.phase = phase;
+  banner.classList.toggle("show", !!text);
   const choices = root.querySelector("#stage-choices");
   choices.innerHTML = (stage.choices || []).map((c, i) =>
     `<div class="ch-card"><div class="sc-num">${i + 1}</div>${ART[c.picture] || ""}<div class="ch-text">${esc(c.text)}</div></div>`).join("");

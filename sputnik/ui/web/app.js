@@ -139,7 +139,12 @@ function handle(ev) {
     case "settings": applyLocal(ev.values); panel.update(ev.values, ev.options); break;
     case "lessons": desk?.onLessons(ev); break;
     case "lesson_error": desk?.onError(ev); break;
-    case "lesson_level": if (STAGE) stageLevel(ev.level); else desk?.onLevel(ev.level); break;
+    case "lesson_level":
+      if (STAGE) {
+        stageLevel(ev.level);
+        if (ev.blow && face.sky.winter) face.sky.winter.wind = ev.level; // «вьюга»: метель от дуновения
+      } else desk?.onLevel(ev.level);
+      break;
     case "lesson":
       if (STAGE) { if (ev.stage) stageUpdate(ev.stage); } else desk?.onLesson(ev);
       break;
@@ -203,6 +208,9 @@ function setup(ev) {
 // Сцена урока: облик, картинка (лицо отодвигается влево) и карточки выбора облика
 function stageUpdate(st) {
   setSkin(st.skin);
+  // фон урока: «фон: зима» в сценарии; на «вьюге» — всегда зима (ветер есть только у неё)
+  face.sky.setTheme(st.theme || (st.blizzard ? "winter" : skyTheme()));
+  if (face.sky.winter && st.blizzard?.phase !== "listen") face.sky.winter.wind = 0;
   const { side } = stageView(document, st);
   face.offsetX = side ? -15 : 0;
 }
@@ -468,6 +476,17 @@ function stageMain() {
     if (params.has("maze")) demo.maze = { map: [[".", ".", "A", "T"], [".", "A", ".", "."], ["R", ".", ".", "."]],
       target: "луна", pos: [2, 1], dir: "right", program: ["right", "right", "right", "up", "up"], at: 0, phase: params.get("maze") || "run" };
     if (params.has("choice")) demo.choices = [{ text: "Летим на Луну!", picture: "луна" }, { text: "Летим к Сатурну!", picture: "сатурн" }];
+    // новогодние игры: ?tree=listen&lit=0.4, ?call=listen&target=5, ?blizzard=listen&gone=0.4, ?word=ЧУДО&got=1100,
+    // ?truth=правда, ?flake=pass, ?theme=winter
+    if (params.has("tree")) demo.tree = { phase: params.get("tree") || "listen", attempt: 2, tries: 3, lit: +(params.get("lit") || 0.4) };
+    if (params.has("call")) demo.call = { phase: params.get("call") || "listen", target: +(params.get("target") || 5), attempt: 1, peak: null };
+    if (params.has("blizzard")) demo.blizzard = { phase: params.get("blizzard") || "listen", attempt: 1, progress: +(params.get("gone") || 0.3), picture: params.get("bpic") || "снеговик" };
+    if (params.has("word")) demo.word = { word: params.get("word"), got: [...(params.get("got") || "")].map((c) => c === "1"), new: -1 };
+    if (params.has("truth")) demo.truth = params.get("truth");
+    if (params.has("flake")) demo.flake = { phase: params.get("flake") || "pass", round: 1, rounds: 3, task: "" };
+    if (params.has("theme")) demo.theme = params.get("theme");
+    if (params.has("song")) demo.song = { phase: "play", at: +(params.get("song") || 1), manual: false,
+      lines: ["В лесу родилась ёлочка,", "В лесу она росла,", "Зимой и летом стройная,", "Зелёная была."] };
     if (Object.keys(demo).length > 4 || demo.picture || demo.cards) setTimeout(() => stageUpdate(demo), 300);
     if (params.has("level")) setTimeout(() => stageLevel(+params.get("level")), 400);
     if (params.has("sub")) subtitle(params.get("sub"), "assistant", 1e9);

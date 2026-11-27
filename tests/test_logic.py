@@ -421,6 +421,179 @@ class Lessons(unittest.TestCase):
             self.assertEqual(err.exception.line, line, text)
         self.assertEqual(lesson.parse("## А\nдальше: конец\n## Б\nскажи: б").steps[0].goto, "конец")
 
+    def test_new_year_keys(self):
+        script = lesson.parse("слово: ЧУДО\nфон: зима\n"
+                              "## Ч\nскажи: а\nнаграда: ч\n## У\nвид: правда\nскажи: Снег белый.\nответы: Правда\nнаграда: У\n"
+                              "## Д\nвид: загадка\nскажи: …это крокодил!\nответы: белка\nподвох: крокодил\nнаграда: Д\n"
+                              "## О\nвид: замри\nпоза: снеговиком\nпоза: пингвином\nнаграда: О\n"
+                              "## Снежинка\nвид: снежинка\nкоманда: Спой песенку!\n## Зов\nвид: зов\n"
+                              "## Ёлка\nвид: ёлка\n## Вьюга\nвид: вьюга\nкартинка: снеговик")
+        self.assertEqual((script.word, script.theme), ("ЧУДО", "winter"))
+        kinds = [s.kind for s in script.steps]
+        self.assertEqual(kinds, ["say", "truth", "quiz", "freeze", "flake", "call", "tree", "blizzard"])
+        self.assertEqual(script.steps[1].answers, ["правда"])
+        self.assertEqual(script.steps[2].snare, ["крокодил"])
+        phrases = script.phrases()
+        for p in ("Замри снеговиком!", lesson.TRUTH_WRONG["правда"], lesson.SNARE[0], lesson.CALL_SAY[1],
+                  lesson.TREE_TRIES[0], lesson.BLIZZARD_MORE, lesson.FLAKE_STOP[0], "Получилось слово: Чудо!"):
+            self.assertIn(p, phrases)
+        bad = {"слово: ЧУДО\n## А\nскажи: а\nнаграда: Ч": 1,  # не все буквы розданы
+               "слово: ЧУ\n## А\nнаграда: Ч\n## Б\nнаграда: Ж": 4,  # нет такой буквы
+               "## П\nвид: правда\nответы: может быть": 1, "## С\nвид: снежинка": 1, "фон: лето\n## А\nскажи: а": 1}
+        for text, line in bad.items():
+            with self.assertRaises(lesson.ScriptError, msg=text) as err:
+                lesson.parse(text)
+            self.assertEqual(err.exception.line, line, text)
+
+    def test_truth_answer(self):
+        cases = {"Правда!": "правда", "да, правда": "правда", "Небылица!": "небылица", "нет": "небылица",
+                 "не правда": "небылица", "неправда!": "небылица", "правда небылица правда": "mixed",
+                 "Небылицы": "небылица", "ура": ""}
+        for text, want in cases.items():
+            self.assertEqual(lesson.truth_answer(text), want, text)
+
+    def test_blow_vs_voice(self):
+        rng = np.random.default_rng(1)
+        t = np.arange(512) / 16000
+        wind = (rng.standard_normal(512) * 0.3).astype(np.float32)
+        voice = sum(np.sin(2 * np.pi * 180 * k * t) / k for k in range(1, 12)).astype(np.float32) * 0.3
+        b_wind, v_wind = lesson.blow_level(wind)
+        b_voice, v_voice = lesson.blow_level(voice)
+        self.assertGreater(b_wind, v_wind)
+        self.assertGreater(v_voice, b_voice)
+        self.assertLess(b_voice, 0.2)
+
+    def test_new_year_games_run(self):
+        """Ход игр без звука и микрофона: правда, слово, снежинка, зов, ёлка, вьюга доходят до конца."""
+        import threading
+
+        class UI:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, kind, **kw):
+                self.events.append((kind, kw))
+
+        class Assistant:
+            memory, speaker, voice = None, None, None
+            ui = UI()
+            _interrupted = threading.Event()
+            _speak_lock = threading.Lock()
+
+            def _show_emotion(self, *a):
+                pass
+
+        brain, llm.Brain = llm.Brain, lambda *a, **kw: type("B", (), {"on_emotion": None})()
+        waits, lesson.Lesson._wait = lesson.Lesson._wait, lambda self, s: False
+        try:
+            script = lesson.parse("слово: ДА\n## П\nвид: правда\nскажи: Снег белый.\nответы: правда\n"
+                                  "подсказка: Снег белый.\nнаграда: Д\n"
+                                  "## С\nвид: снежинка\nкоманда: Спой!\nкоманда: Попрыгай!\nраунды: 2\nнаграда: А\n"
+                                  "## З\nвид: зов\n## Ё\nвид: ёлка\n## В\nвид: вьюга\nкартинка: снеговик")
+            a = Assistant()
+            les = lesson.Lesson(a, script)
+            les.close()  # рабочий поток не нужен — вызываем шаги сами
+            a._interrupted.clear()  # close() «перебивает» речь; рабочий поток сбрасывал бы это сам
+            les.running = True
+            les._enter(0)
+            les._do_heard("Небылица!")
+            self.assertEqual((les.verdict, les.answered, les.word_got), ("wrong", True, [True, False]))
+            les._do_next(None)  # → снежинка, первый раунд сыгран
+            self.assertEqual((les.flake["phase"], les.flake["round"]), ("task", 1))
+            les._do_next(None)
+            self.assertEqual(les.flake["round"], 2)
+            les._do_next(None)
+            self.assertEqual(les.flake["phase"], "done")
+            self.assertEqual(les.word_got, [True, True])
+            said = [kw.get("text") for k, kw in a.ui.events if k == "say"]
+            self.assertIn("Получилось слово: Да!", said)
+            les._do_next(None)  # → зов: без микрофона каждый уровень засчитывается
+            self.assertEqual(les.call["phase"], "done")
+            les._do_next(None)  # → ёлка
+            self.assertEqual((les.tree["phase"], les.tree["lit"]), ("done", 1.0))
+            les._do_next(None)  # → вьюга: без микрофона туча уходит сама во второй попытке
+            les._chunk_s = 0.032
+            self.assertEqual(les.blizzard["phase"], "done")
+        finally:
+            llm.Brain, lesson.Lesson._wait = brain, waits
+
+    def test_new_year_fixes(self):
+        """Облик без выбора, позы без повторов, ёлка по громкости, выключенный микрофон, одна строка «урок окончен»."""
+        import threading
+
+        from sputnik import llm
+
+        class UI:
+            def __init__(self):
+                self.events = []
+
+            def emit(self, kind, **kw):
+                self.events.append((kind, kw))
+
+        class Assistant:
+            memory, speaker, voice = None, None, None
+            ui = UI()
+            _interrupted = threading.Event()
+            _speak_lock = threading.Lock()
+
+            def _show_emotion(self, *a):
+                pass
+
+        brain, llm.Brain = llm.Brain, lambda *a, **kw: type("B", (), {"on_emotion": None})()
+        waits, lesson.Lesson._wait = lesson.Lesson._wait, lambda self, s: False
+        measure = lesson.Lesson._measure
+        try:
+            script = lesson.parse("облик: снежный шар\n## О\nвид: облик\nскажи: Выбирайте!\n"
+                                  "## З\nвид: замри\nраунды: 5\nпоза: снеговиком\nпоза: зайчиком\nпоза: ёлочкой\n"
+                                  "верно: Ледяные фигурки!\n## Ё\nвид: ёлка\nскажи: Рассмешим!")
+            phrases = script.phrases()
+            self.assertIn(lesson.SKIN_STAY["snowglobe"], phrases)
+            self.assertNotIn(lesson.FREEZE_END, phrases)  # у шага своя похвала
+            a = Assistant()
+            les = lesson.Lesson(a, script)
+            les.close()
+            a._interrupted.clear()
+            les.running = True
+            said = lambda: [kw.get("text") for k, kw in a.ui.events if k == "say"]
+            les._enter(0)
+            les._do_next(None)  # облик не выбрали — «Останусь снежным шаром!», дальше «Заморожу»
+            self.assertIn("Останусь снежным шаром!", said())
+            self.assertEqual(les.step.kind, "freeze")
+            poses = [t for t in said() if t and t.startswith("Замри ")]
+            self.assertEqual(len(poses), 5)
+            self.assertEqual(len(set(poses[:3])), 3)  # первые три — все разные
+            self.assertTrue(all(x != y for x, y in zip(poses, poses[1:])))  # подряд не повторяются
+            self.assertEqual(said()[-1], "Ледяные фигурки!")
+            # ёлка: тихо — «не услышала», громко — похвала
+            peaks = iter([[0.01], [0.9], [0.5]])
+            def fake(self, seconds):
+                self._mic_alive, self._mic_rms = True, 0.05
+                return next(peaks)
+            lesson.Lesson._measure = fake
+            les._do_next(None)
+            after = said()[said().index("Рассмешим!"):]
+            self.assertIn(lesson.TREE_QUIET, after)
+            self.assertTrue(set(lesson.TREE_GOOD) & set(after))
+            self.assertNotIn("Ёлочка у нас серьёзная", " ".join(after))
+            # выключенный микрофон — цифровая тишина: ёлка проходится, ведущему предупреждение
+            def dead(self, seconds):
+                self._mic_alive, self._mic_rms = True, 0.0
+                return [0.0]
+            lesson.Lesson._measure = dead
+            les._tree()
+            self.assertTrue(les.mic_silent)
+            self.assertEqual(les.tree["lit"], 1.0)
+            self.assertNotIn(lesson.TREE_QUIET, said()[-4:])
+            # «Стоп» и закрытие окна — одна строка в журнале
+            logged = []
+            les._log = logged.append
+            les.running = True
+            les.stop()
+            les.close()
+            self.assertEqual(logged.count("урок окончен"), 1)
+        finally:
+            llm.Brain, lesson.Lesson._wait, lesson.Lesson._measure = brain, waits, measure
+
     def test_music_file_missing(self):
         lesson.USER_DIR.mkdir(parents=True, exist_ok=True)
         path = lesson.USER_DIR / "проверка-музыки.txt"

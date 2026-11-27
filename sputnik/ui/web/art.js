@@ -17,6 +17,20 @@ function star(cx, cy, r, fill, dur) {
     <animate attributeName="opacity" values="1;.55;1" dur="${dur}s" repeatCount="indefinite"/></polygon>`;
 }
 
+// Гирлянда: нити [x0, y, x1, провис — y середины, сколько лампочек]; лампочки ровно по дуге, номера идут подряд
+function garland(swags) {
+  const colors = ["#FF5A5A", "#FFD24A", "#5AE07A", "#5AA8FF", "#FF7AD9"];
+  let n = 0;
+  return swags.map(([x0, y, x1, sag, count]) => {
+    const cy = 2 * sag - y;  // вершина квадратичной кривой, чтобы середина провисала до sag
+    const at = (t) => [(1 - t) * (1 - t) * x0 + 2 * (1 - t) * t * ((x0 + x1) / 2) + t * t * x1,
+                       (1 - t) * (1 - t) * y + 2 * (1 - t) * t * cy + t * t * y];
+    const bulbs = Array.from({ length: count }, (_, i) => at((i + 0.5) / count)).map(([x, by]) =>
+      `<circle class="bulb" style="--n:${n}" cx="${x.toFixed(1)}" cy="${(by + 3).toFixed(1)}" r="8.5" fill="${colors[n++ % 5]}"/>`);
+    return `<path d="M${x0} ${y} Q${(x0 + x1) / 2} ${cy} ${x1} ${y}" stroke="#F4E3B0" stroke-width="3" fill="none" opacity=".8"/>${bulbs.join("")}`;
+  }).join("");
+}
+
 export const ART = {
   "спутник": svg(`
     ${sparkles([[60, 70, 3, 2.1], [340, 320, 2.5, 1.7], [320, 60, 2, 2.6], [90, 200, 2, 1.9]])}
@@ -253,6 +267,101 @@ export const ART = {
     <g fill="#B4AEB9" opacity=".6"><circle cx="165" cy="145" r="15"/><circle cx="240" cy="191" r="21"/><circle cx="173" cy="247" r="10"/></g>`,
     `<radialGradient id="as-body" cx="38%" cy="32%" r="75%"><stop offset="0" stop-color="#B9B3BE"/>
       <stop offset=".6" stop-color="#7C7684"/><stop offset="1" stop-color="#45414D"/></radialGradient>`),
+
+  // Ёлка: гирлянда — по провисающей нити на каждый ярус, лампочки — кружки class="bulb" (--n — номер, снизу вверх):
+  // в игре «Рассмеши ёлку» они зажигаются по одной от нижнего яруса к звезде, на обычной картинке горят все и мигают
+  "ёлка": svg(`
+    ${sparkles([[60, 90, 3, 2.1], [340, 110, 2.5, 1.7], [330, 300, 2, 2.4]])}
+    <rect x="186" y="318" width="28" height="40" rx="4" fill="#6B4630"/>
+    <path d="M200 70 L268 160 L240 160 L300 240 L262 240 L330 330 L70 330 L138 240 L100 240 L160 160 L132 160 Z" fill="url(#el-body)"/>
+    ${garland([[118, 266, 282, 300, 7], [140, 186, 260, 214, 6], [162, 120, 238, 142, 4]])}
+    ${star(200, 64, 26, "#FFD24A", 1.6)}`,
+    `<linearGradient id="el-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#3FA765"/><stop offset="1" stop-color="#1D6A3E"/></linearGradient>`),
+
+  "снежинка": svg(`
+    ${sparkles([[70, 80, 3, 2.0], [330, 90, 2.5, 1.6], [320, 320, 2, 2.3], [80, 310, 2, 1.8]])}
+    <g stroke="#DCEBFF" stroke-width="12" stroke-linecap="round" fill="none">
+      ${[0, 60, 120].map((a) => `<g transform="rotate(${a} 200 200)"><line x1="200" y1="60" x2="200" y2="340"/>
+        <path d="M200 110 l-30 -30 M200 110 l30 -30 M200 290 l-30 30 M200 290 l30 30 M200 160 l-22 -22 M200 160 l22 -22 M200 240 l-22 22 M200 240 l22 22"/></g>`).join("")}
+    </g>
+    <circle cx="200" cy="200" r="22" fill="#FFFFFF"/>`),
+
+  "снеговик": svg(`
+    ${sparkles([[60, 80, 3, 2.1], [345, 120, 2.5, 1.7]])}
+    <circle cx="200" cy="300" r="78" fill="url(#sn-snow)"/><circle cx="200" cy="198" r="58" fill="url(#sn-snow)"/>
+    <circle cx="200" cy="112" r="62" fill="url(#sn-snow)"/>
+    <path d="M166 58 L174 22 L230 26 L236 62 Z" fill="#3E74C4" transform="rotate(-12 200 44)"/>
+    <rect x="160" y="56" width="82" height="9" rx="4" fill="#F4F6FB" transform="rotate(-12 200 44)"/>
+    <ellipse cx="180" cy="102" rx="10" ry="13" fill="#1B1A26"/><ellipse cx="220" cy="102" rx="10" ry="13" fill="#1B1A26"/>
+    <circle cx="176" cy="97" r="3.6" fill="#fff"/><circle cx="216" cy="97" r="3.6" fill="#fff"/>
+    <ellipse cx="164" cy="128" rx="11" ry="7" fill="#FF8296" opacity=".55"/><ellipse cx="236" cy="128" rx="11" ry="7" fill="#FF8296" opacity=".55"/>
+    <path d="M198 112 L226 120 L198 124 Z" fill="#F08236"/>
+    <path d="M184 136 q16 12 32 0 q-16 6 -32 0 Z" fill="#4A2433" stroke="#4A2433" stroke-width="3" stroke-linejoin="round"/>
+    <path d="M150 168 q50 22 100 0 l0 18 q-50 22 -100 0 Z" fill="#C8323C"/>
+    <path d="M222 184 l12 48 l-20 5 l-8 -50 Z" fill="#C8323C"/>
+    <path d="M146 200 L92 160 M254 200 L308 160" stroke="#6B4630" stroke-width="7" stroke-linecap="round"/>
+    <ellipse cx="86" cy="154" rx="14" ry="16" fill="#C8323C"/><ellipse cx="314" cy="154" rx="14" ry="16" fill="#C8323C"/>
+    <circle cx="200" cy="212" r="6" fill="#1B1A26"/><circle cx="200" cy="236" r="6" fill="#1B1A26"/>`,
+    `<radialGradient id="sn-snow" cx="38%" cy="32%" r="80%"><stop offset="0" stop-color="#FFFFFF"/><stop offset=".75" stop-color="#E2EAF8"/><stop offset="1" stop-color="#B8C6E2"/></radialGradient>`),
+
+  "мешок": svg(`
+    ${sparkles([[70, 90, 3, 2.0], [330, 80, 2.5, 1.8], [340, 300, 2, 2.2]])}
+    <path d="M150 140 C90 190 70 300 120 340 C160 368 240 368 280 340 C330 300 310 190 250 140 Z" fill="url(#mk-body)"/>
+    <path d="M150 140 C170 120 230 120 250 140 C240 150 160 150 150 140 Z" fill="#8E1E26"/>
+    <path d="M160 132 C150 96 178 84 200 112 C222 84 250 96 240 132" fill="none" stroke="#F4C24E" stroke-width="10" stroke-linecap="round"/>
+    <rect x="150" y="128" width="100" height="16" rx="8" fill="#F4C24E"/>
+    <g fill="#FFFFFF" opacity=".85">${[[150, 230], [220, 210], [250, 290], [170, 300], [200, 260]].map(([x, y]) =>
+      `<circle cx="${x}" cy="${y}" r="5"/>`).join("")}</g>`,
+    `<radialGradient id="mk-body" cx="40%" cy="35%" r="75%"><stop offset="0" stop-color="#E9474F"/><stop offset="1" stop-color="#9B1F27"/></radialGradient>`),
+
+  "мандарин": svg(`
+    ${sparkles([[70, 90, 3, 2.0], [330, 80, 2.5, 1.8]])}
+    <circle cx="200" cy="220" r="120" fill="url(#md-body)"/>
+    <g fill="#E07012" opacity=".35">${Array.from({ length: 30 }, (_, i) => {
+      const a = i * 2.4, r = 30 + (i * 13) % 80;
+      return `<circle cx="${(200 + Math.cos(a) * r).toFixed(0)}" cy="${(220 + Math.sin(a) * r).toFixed(0)}" r="3"/>`;
+    }).join("")}</g>
+    <ellipse cx="160" cy="170" rx="34" ry="18" fill="#fff" opacity=".35" transform="rotate(-30 160 170)"/>
+    <path d="M200 104 q-6 -18 4 -30" stroke="#5A3A1E" stroke-width="7" fill="none" stroke-linecap="round"/>
+    <path d="M206 84 C240 50 290 60 300 80 C270 104 230 104 206 84 Z" fill="#3E9A52"/>
+    <path d="M214 84 C246 74 274 74 292 80" stroke="#2D7A3E" stroke-width="3" fill="none"/>`,
+    `<radialGradient id="md-body" cx="38%" cy="35%" r="75%"><stop offset="0" stop-color="#FFC04A"/><stop offset="1" stop-color="#F07A12"/></radialGradient>`),
+
+  "хлопушка": svg(`
+    <g transform="rotate(-30 200 230)">
+      <rect x="150" y="150" width="100" height="200" rx="14" fill="url(#hl-body)"/>
+      <path d="M150 190 h100 M150 310 h100" stroke="#FFD24A" stroke-width="10"/>
+      <path d="M150 150 l-18 -26 l26 10 l16 -24 l16 24 l16 -24 l16 24 l16 -24 l16 24 l26 -10 l-18 26 Z" fill="#FFD24A"/>
+    </g>
+    ${[[110, 70, "#FF5A5A"], [160, 40, "#5AE07A"], [80, 130, "#5AA8FF"], [60, 70, "#FFD24A"], [130, 110, "#FF7AD9"],
+       [200, 60, "#5AA8FF"], [40, 180, "#FF5A5A"], [100, 30, "#FFD24A"]].map(([x, y, c], i) =>
+      `<rect x="${x}" y="${y}" width="16" height="9" rx="2" fill="${c}" transform="rotate(${i * 37} ${x} ${y})"/>`).join("")}
+    ${star(70, 230, 14, "#FFD24A", 1.3)}${star(240, 40, 12, "#FFF4D6", 1.8)}`,
+    `<linearGradient id="hl-body" x1="0" x2="1"><stop offset="0" stop-color="#3E74C4"/><stop offset=".5" stop-color="#6FA0EA"/><stop offset="1" stop-color="#2F5BA3"/></linearGradient>`),
+
+  "подарок": svg(`
+    ${sparkles([[70, 90, 3, 2.0], [330, 80, 2.5, 1.8], [330, 330, 2, 2.2]])}
+    <rect x="90" y="170" width="220" height="180" rx="12" fill="url(#pd-body)"/>
+    <rect x="76" y="140" width="248" height="48" rx="10" fill="#E9474F"/>
+    <rect x="182" y="140" width="36" height="210" fill="#F4C24E"/>
+    <path d="M200 140 C150 70 100 110 140 140 Z M200 140 C250 70 300 110 260 140 Z" fill="#F4C24E" stroke="#D9A548" stroke-width="4"/>
+    <circle cx="200" cy="140" r="14" fill="#D9A548"/>`,
+    `<linearGradient id="pd-body" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#C8323C"/><stop offset="1" stop-color="#8E1E26"/></linearGradient>`),
+
+  "изба": svg(`
+    ${sparkles([[60, 70, 3, 2.1], [340, 60, 2.5, 1.7], [320, 140, 2, 2.4]])}
+    <ellipse cx="200" cy="346" rx="170" ry="26" fill="#DCE6F6"/>
+    <rect x="90" y="200" width="220" height="140" fill="url(#iz-logs)"/>
+    <path d="M90 214 h220 M90 244 h220 M90 274 h220 M90 304 h220" stroke="#4E2E18" stroke-width="3" opacity=".6"/>
+    <path d="M66 206 L200 92 L334 206 Z" fill="#7A4A2A"/>
+    <path d="M60 206 L200 86 L340 206" fill="none" stroke="#F4F6FB" stroke-width="16" stroke-linejoin="round" stroke-linecap="round"/>
+    <rect x="252" y="98" width="26" height="60" fill="#5B3820"/><rect x="246" y="92" width="38" height="12" rx="4" fill="#F4F6FB"/>
+    <circle cx="200" cy="160" r="16" fill="#FFC070"/>
+    <rect x="160" y="240" width="80" height="64" rx="4" fill="#FFC070"/><path d="M200 240 v64 M160 272 h80" stroke="#5B3820" stroke-width="6"/>
+    <path d="M148 240 L200 214 L252 240 Z" fill="#C9973B"/><rect x="148" y="304" width="104" height="10" fill="#C9973B"/>
+    ${[[110, 212, "#FF5A5A"], [140, 186, "#FFD24A"], [170, 160, "#5AE07A"], [230, 160, "#5AA8FF"], [260, 186, "#FF7AD9"], [290, 212, "#FF5A5A"]]
+      .map(([x, y, c]) => `<circle class="bulb" cx="${x}" cy="${y}" r="7" fill="${c}"/>`).join("")}`,
+    `<linearGradient id="iz-logs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#9A6238"/><stop offset="1" stop-color="#6B4228"/></linearGradient>`),
 };
 
 // Превью облика для карточек выбора на уроке

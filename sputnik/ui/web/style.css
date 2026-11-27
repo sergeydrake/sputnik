@@ -302,6 +302,7 @@ body.lesson-open #toggle-lesson { color: var(--gold-light); }
   background: rgba(201, 151, 59, .1); color: var(--cream); font-size: 14px;
 }
 .ld-meta { color: var(--mist); font-size: 13px; margin: 8px 0 2px; }
+.ld-meta.warn { color: var(--gold-light); }
 .ld-line { display: flex; align-items: baseline; gap: 6px; padding: 3px 0; user-select: text; }
 .ld-line span { line-height: 1.45; }
 .ld-play {
@@ -388,9 +389,10 @@ body.stage #stage-cards.show { opacity: 1; transform: translateX(-50%); }
 }
 
 /* --- урок: игры на сцене --- */
-#stage-launch, #stage-maze, #stage-banner, #stage-choices { display: none; }
+#stage-launch, #stage-maze, #stage-banner, #stage-choices, #stage-word, #stage-tree, #stage-call, #stage-blizzard { display: none; }
+body.stage { --lvl: 0; }
 body.stage #stage-launch {
-  --lvl: 0; display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .4s;
+  display: block; position: fixed; inset: 0; z-index: 1; pointer-events: none; opacity: 0; transition: opacity .4s;
 }
 body.stage #stage-launch.show { opacity: 1; }
 .sl-count {
@@ -472,7 +474,90 @@ body.stage #stage-choices.show { opacity: 1; }
 .ch-card svg { width: 100%; aspect-ratio: 1; display: block; }
 .ch-text { font: 500 clamp(18px, 2vw, 34px)/1.2 "Cormorant Garamond", serif; color: var(--cream); padding-top: 6px; }
 
+/* --- новогодние игры на сцене --- */
+#stage-banner[data-phase="yes"] { color: #8BE39A; text-shadow: 0 0 50px rgba(139, 227, 154, .6); animation: bn-pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+#stage-banner[data-phase="no"] { color: #FFB46B; text-shadow: 0 0 50px rgba(255, 180, 107, .6); animation: bn-pop .5s cubic-bezier(.2, 1.4, .4, 1); }
+@keyframes bn-pop { from { transform: scale(.4); opacity: 0; } }
+body.stage #stage-pic.spin .sp-art svg { animation: sp-spin 3s linear infinite; }
+@keyframes sp-spin { to { transform: rotate(360deg); } }
+
+/* слово-награда: снежинки с буквами вверху */
+body.stage #stage-word {
+  display: flex; gap: 1.6vw; position: fixed; z-index: 2; left: 50%; top: 3vh; transform: translateX(-50%);
+  opacity: 0; transition: opacity .5s; pointer-events: none;
+}
+body.stage #stage-word.show { opacity: 1; }
+.sw-flake { position: relative; width: min(8vw, 13vh); aspect-ratio: 1; opacity: .28; transition: opacity .6s, filter .6s; }
+.sw-flake svg { width: 100%; height: 100%; }
+.sw-flake span {
+  position: absolute; left: 22%; top: 22%; width: 56%; height: 56%; border-radius: 50%; display: grid; place-items: center;
+  font: 800 clamp(26px, 3.8vw, 64px)/1 "Manrope", sans-serif; color: #17306A;
+}
+.sw-flake.got span { background: radial-gradient(circle, #FFFFFF 55%, #CFE2FF); box-shadow: 0 0 18px rgba(200, 225, 255, .9); }
+.sw-flake.got { opacity: 1; filter: drop-shadow(0 0 16px rgba(190, 220, 255, .9)); }
+.sw-flake.new { animation: sw-fly 1.4s cubic-bezier(.2, .9, .3, 1); }
+@keyframes sw-fly { from { transform: translate(30vw, 60vh) rotate(-400deg) scale(2.2); } }
+#stage-word.done .sw-flake { animation: sw-dance 1s ease-in-out infinite alternate; }
+#stage-word.done .sw-flake:nth-child(2n) { animation-delay: .5s; }
+@keyframes sw-dance { to { transform: translateY(-14px) rotate(12deg); filter: drop-shadow(0 0 26px rgba(255, 230, 150, .95)); } }
+
+/* «Рассмеши ёлку»: лампочки зажигаются по одной, незажжённые вспыхивают от смеха */
+.bulb { animation: bulb-blink 1.6s ease-in-out infinite; animation-delay: calc(var(--n, 0) * -.37s); }
+@keyframes bulb-blink { 50% { opacity: .45; } }
+body.stage #stage-tree { display: block; position: fixed; z-index: 1; right: 6vw; top: 50%; width: min(40vw, 70vh);
+  transform: translateY(-52%); opacity: 0; transition: opacity .5s; pointer-events: none; }
+body.stage #stage-tree.show { opacity: 1; }
+.st-tree svg { width: 100%; height: 100%; display: block; }
+#stage-tree .bulb:not(.on) { animation: none; opacity: .14; fill: #6A7088; }
+#stage-tree[data-phase="listen"] .bulb:not(.on) { opacity: calc(.14 + var(--lvl) * .8); fill-opacity: 1; }
+#stage-tree .bulb.on { filter: drop-shadow(0 0 10px currentColor); }
+#stage-tree[data-phase="listen"] .st-tree { animation: st-wiggle .25s ease-in-out infinite alternate; transform-origin: 50% 90%; }
+@keyframes st-wiggle { from { transform: rotate(calc(var(--lvl) * -4deg)); } to { transform: rotate(calc(var(--lvl) * 4deg)); } }
+#stage-tree[data-phase="done"] .st-tree { filter: drop-shadow(0 0 40px rgba(255, 210, 74, .55)); }
+
+/* «Зовём Деда Мороза»: шкала громкости с тремя метками — шёпот, голос, громко */
+body.stage #stage-call { display: block; position: fixed; z-index: 1; right: 10vw; top: 12vh; bottom: 12vh; width: 12vw;
+  opacity: 0; transition: opacity .4s; pointer-events: none; }
+body.stage #stage-call.show { opacity: 1; }
+.sc-meter { position: absolute; left: 50%; top: 0; bottom: 0; width: 38px; margin-left: -19px; border-radius: 19px;
+  background: rgba(143, 154, 187, .15); border: 2px solid rgba(201, 151, 59, .5); }
+.sc-meter i { position: absolute; left: 0; right: 0; bottom: 0; height: calc(var(--lvl) * 100%); border-radius: 17px;
+  background: linear-gradient(to top, #5DB7FF, #FFD45C 60%, #FF6B3D); transition: height .1s; }
+.sc-mark { position: absolute; left: 50%; display: grid; place-items: center; transform: translate(-50%, 50%);
+  border-radius: 50%; border: 3px solid rgba(220, 230, 255, .35); background: rgba(12, 20, 40, .6); transition: all .4s; }
+.sc-mark[data-n="1"] { bottom: 22%; width: 40px; height: 40px; margin-left: -70px; }
+.sc-mark[data-n="5"] { bottom: 58%; width: 64px; height: 64px; margin-left: -82px; }
+.sc-mark[data-n="10"] { bottom: 88%; width: 92px; height: 92px; margin-left: -96px; }
+.sc-mark.on { border-color: var(--gold-light); background: rgba(233, 194, 122, .25); box-shadow: 0 0 40px rgba(233, 194, 122, .6);
+  animation: sc-pulse .8s ease-in-out infinite alternate; }
+@keyframes sc-pulse { to { transform: translate(-50%, 50%) scale(1.15); } }
+#stage-call[data-phase="done"] .sc-meter i { height: 100%; }
+
+/* «Вьюга»: туча над картинкой; ветер уносит её вправо */
+body.stage #stage-blizzard { display: block; position: fixed; z-index: 1; right: 6vw; top: 50%; width: min(38vw, 62vh);
+  transform: translateY(-55%); opacity: 0; transition: opacity .5s; pointer-events: none; --gone: 0; }
+body.stage #stage-blizzard.show { opacity: 1; }
+.sb-pic { position: relative; }
+.sb-pic .sp-art { opacity: calc(.25 + var(--gone) * .75); transition: opacity .3s; }
+.sb-cloud { position: absolute; inset: -6% -14%; transform: translateX(calc(var(--gone) * 75%)) rotate(calc(var(--gone) * 14deg));
+  opacity: calc(1 - var(--gone) * .25); transition: transform .3s linear, opacity .3s; }
+#stage-blizzard[data-phase="done"] .sb-cloud { transform: translateX(120vw) rotate(40deg); opacity: 0; transition: transform 1.6s ease-in, opacity 1.6s; }
+.sb-cloud svg { width: 100%; height: 100%; filter: drop-shadow(0 10px 30px rgba(0, 0, 0, .45)); }
+#stage-blizzard[data-phase="listen"] .sb-cloud { animation: sb-shake .18s ease-in-out infinite alternate; }
+@keyframes sb-shake { to { margin-left: calc(var(--lvl) * 30px); margin-top: calc(var(--lvl) * -8px); } }
+#stage-blizzard[data-phase="done"] .sp-art { box-shadow: 0 0 90px rgba(127, 208, 255, .45), inset 0 0 0 2px rgba(201, 151, 59, .5); }
+
+/* хоровод: строки песни справа, текущая крупно */
+#stage-song { display: none; }
+body.stage #stage-song { display: flex; flex-direction: column; justify-content: center; gap: 3vh; position: fixed; z-index: 1;
+  right: 4vw; top: 0; bottom: 0; width: 46vw; opacity: 0; transition: opacity .5s; pointer-events: none; text-align: center; }
+body.stage #stage-song.show { opacity: 1; }
+.ss-line { font: 500 clamp(22px, 2.6vw, 44px)/1.25 "Cormorant Garamond", serif; color: var(--mist-light); opacity: .45; transition: all .4s; }
+.ss-line.cur { font-size: clamp(36px, 4.4vw, 76px); color: var(--cream); opacity: 1; text-shadow: 0 0 30px rgba(233, 194, 122, .45); }
+
 /* пульт: игры */
+.ld-word { padding: 3px 10px; border-radius: 8px; font: 600 14px/1.4 "Manrope", sans-serif; letter-spacing: .2em; color: var(--gold-light);
+  background: rgba(201, 151, 59, .12); border: 1px solid rgba(201, 151, 59, .35); }
 .ld-section { margin: 22px 0 10px; font-size: 11px; font-weight: 600; letter-spacing: .16em; text-transform: uppercase; color: var(--gold); }
 .ld-level { position: relative; height: 10px; margin: 8px 0; border-radius: 5px; background: rgba(143, 154, 187, .15); overflow: hidden; }
 .ld-level b { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; background: #fff; opacity: .8; }
