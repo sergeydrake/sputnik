@@ -113,6 +113,19 @@ class Dialog(unittest.TestCase):
                      "Давай пока музыку включим", "Спасибо"):
             self.assertFalse(main.is_goodbye(text), text)
 
+    def test_end_talk(self):
+        for text in ("Спутник, заверши диалог", "Спутник завершить разговор.", "Давай закончим разговор",
+                     "Прекрати разговор", "Конец связи", "Всё, разговор окончен"):
+            self.assertTrue(main.is_goodbye(text), text)
+        for text in ("Как завершить диалог в Word?", "Закончи рассказ", "Разговор был интересный"):
+            self.assertFalse(main.is_goodbye(text), text)
+
+    def test_stop_ends(self):
+        for text in ("Стоп", "Спутник, стоп.", "Хватит", "Всё, стоп", "Тихо. Пауза. Стоп.", "Замолчи"):
+            self.assertTrue(main.is_stop_end(text), text)
+        for text in ("Подожди", "Тихо", "Понял", "Стой, а сколько стоит", "Хватит болтать про погоду"):
+            self.assertFalse(main.is_stop_end(text), text)
+
 
 class Speech(unittest.TestCase):
     def say(self, text: str) -> str:

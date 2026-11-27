@@ -38,12 +38,19 @@ _BYE_FILLER = _POLITE | {"давай", "так", "тогда", "ок", "окей
 _BYE_PHRASES = sorted((p.split() for p in config.DIALOG_END), key=len, reverse=True)
 
 
+# «Заверши диалог», «давай закончим разговор», «конец связи» — в любой форме глагола
+_END_TALK = re.compile(r"(?:(?:заверш|законч|прекрат|прерв|останов)\w* (?:наш |этот )?(?:разговор|диалог|беседу|общение)"
+                       r"|(?:разговор|диалог) (?:заверш|законч|окончен)\w*|конец (?:разговора|диалога|связи))")
+
+
 def is_goodbye(text: str) -> bool:
     """«Спасибо, всё», «Всё, отбой», «Давай пока!» — да; «Пока не надо», «Всё хорошо», «Это всё?» — нет.
     Фраза целиком должна состоять из прощаний и слов-связок, и хотя бы одно прощание в ней есть."""
     if text.rstrip().endswith("?"):
         return False
     words = _norm(text).split()
+    if _END_TALK.fullmatch(" ".join(w for w in words if w not in _BYE_FILLER | {"все"})):
+        return True
     found, i = False, 0
     while i < len(words):
         phrase = next((p for p in _BYE_PHRASES if words[i:i + len(p)] == p), None)
@@ -66,6 +73,17 @@ def is_stop(text: str) -> bool:
     стоп-словом тоже считается: имя в ней распознаётся с ошибками («Фотник, стоп»)."""
     words = [w for w in _norm(text).split() if w not in _POLITE]
     return " ".join(words) in config.STOP_PHRASES or (len(words) <= 3 and bool(set(words) & config.STOP_WORDS))
+
+
+_STOP_GLUE = {"все", "хорошо", "понятно", "пауза"}
+
+
+def is_stop_end(text: str) -> bool:
+    """«Стоп», «хватит», «всё, стоп», «тихо, пауза, стоп» — закончить разговор. Только «подожди», «тихо»,
+    «понял» — просьба подождать; «стой, а сколько…» — уже новый вопрос."""
+    words = [w for w in _norm(text).split() if w not in _POLITE]
+    return (bool(set(words) & (config.STOP_WORDS - config.STOP_WAIT))
+            and all(w in config.STOP_WORDS | config.STOP_WAIT | _STOP_GLUE for w in words))
 
 
 def is_dictation_end(text: str) -> bool:
@@ -520,9 +538,10 @@ class Assistant:
         log("система", "микрофон выключен" if muted else "микрофон включён")
         self.ui.emit("muted", muted=muted)
 
-    def _end_dialog(self, reason: str):
+    def _end_dialog(self, reason: str, quiet: bool = False):
         self._interrupted.clear()
-        self.say(config.phrase("bye"))
+        if not quiet:
+            self.say(config.phrase("bye"))
         log("система", f"разговор окончен ({reason})")
         self.dialog_until = 0.0
         self.brain.end_dialog()
@@ -850,6 +869,14 @@ class Assistant:
             if barged and self.is_echo(text) and not is_stop(request):
                 log("фон", f"{text}  (эхо своей речи — пропускаю)")
                 self.ui.emit("state", state="dialog")
+                continue
+            # «Стоп», «хватит», «замолчи» — разговор окончен: дальше слушаем только по имени.
+            # Перебили или нет — неважно: Спутник мог уже договорить, а «стоп» ушёл бы в модель.
+            if request and is_stop_end(request) and not commands.find(request):
+                log("Вы", f"{text}  (стоп — заканчиваю разговор)")
+                self.ui.emit("user", text=text)
+                self._end_dialog("стоп", quiet=True)
+                turn["asked"] = False
                 continue
             if barged and (is_stop(request) or len(_norm(request).split()) <= 1):
                 log("Вы", f"{text}  (перебили — молчу)")
